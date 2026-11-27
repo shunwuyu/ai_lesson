@@ -8,6 +8,7 @@ HTTP 的困境
 
 ```
 没有websocket, 基于http 能不能实现实时聊天？
+长轮询
 
 HTTP（请求-响应模式）：
   客户端: 有新消息吗？  →  服务端: 没有
@@ -42,14 +43,14 @@ WebSocket（持久连接）：
   - 连接建立后只有数据帧（无 HTTP 头开销）
 ```
 
-	HTTP	WebSocket
+	HTTP	                     WebSocket
 通信方向	客户端请求 → 服务端响应	双向（全双工）
 连接	每次请求建立新连接（或 Keep-Alive 复用）	一次握手，持久连接
 谁主动	只有客户端能发起	客户端和服务器都能主动发
 适用	REST API、页面浏览、文件下载	聊天、通知、实时数据、协作编辑
 协议	HTTP/1.1, HTTP/2	ws:// 或 wss://（升级自 HTTP）
 
-HTTP 1.0 支持Keep-Alive 是 HTTP 持久连接，复用同一条 TCP 连接处理多个请求，
+HTTP 1.0 支持Keep-Alive (SSE) 是 HTTP 持久连接，复用同一条 TCP 连接处理多个请求，
 连接空闲一段时间后才断开，**仍然只能客户端主动发起请求**。
 
 ## 2. WebSocket 连接建立过程
@@ -100,3 +101,7 @@ async def websocket_endpoint(websocket: WebSocket):
 客户端没发关闭信号，服务端傻傻保留假连接，一直占着内存和连接名额**。
 心跳就是用来清这种僵尸连接的。
 注释前端 发送pong 
+
+uvicorn main:app --reload
+
+客户端定时发 ping 包，服务端收到回复 pong；服务端维护超时计时，超时未收到 ping 就判定连接失效，主动清理僵尸长连接，释放连接资源。

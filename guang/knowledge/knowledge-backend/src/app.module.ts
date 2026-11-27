@@ -17,6 +17,8 @@ import { TeamEntity } from './team/entities/team.entity';
 import { TeamMemberEntity } from './team/entities/team-member.entity';
 import { RedisModule } from './redis/redis.module';
 import { MailerModule } from '@nestjs-modules/mailer';
+import { MongooseModule } from '@nestjs/mongoose';
+import { DocumentModule } from './document/document.module';
 
 @Module({
   imports: [
@@ -62,10 +64,20 @@ import { MailerModule } from '@nestjs-modules/mailer';
         logging: ['query', 'error']
       }),
     }),
+    MongooseModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        uri: config.get<string>(
+          'MONGO_URI',
+          'mongodb://mongo_user:mongo_pass123@localhost:27017/knowledge_hub?authSource=admin',
+        ),
+      }),
+    }),
     AuthModule,
     UserModule,
     TeamModule,
-    SearchModule
+    SearchModule,
+    DocumentModule
   ],
   controllers: [AppController],
   providers: [AppService],

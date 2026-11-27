@@ -1,0 +1,37 @@
+import { Controller, Post, UseInterceptors, Body, UploadedFile, BadRequestException } from '@nestjs/common';
+import { DocumentService } from './document.service';
+import { RequirePermission } from '../auth/decorators/require-permission.decorator';
+import { PermissionCode } from '../common/constants/permissions';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { AuthUser } from '../auth/auth-user.interface';
+import { UploadParseDto } from './dto/upload-parse.dto';
+
+@Controller('documents')
+export class DocumentController {
+  constructor(private readonly documentService: DocumentService) {}
+
+  @Post('upload/parse') 
+  @RequirePermission(PermissionCode.documentCreate)
+  // 拦截器是干活的工具，装饰器是贴在接口上的标签，
+  @UseInterceptors(
+    // eInterceptor 是 Nest 内置拦截器，用来接收单个上传文件，解析文件并挂载到请求对象上。
+    FileInterceptor('file', {
+      // 限制文件大小为 200MB
+      limits: { fileSize: 200 * 1024 * 1024 },
+    }),
+  )
+  uploadAndParse(
+    @UploadedFile() file: Express.Multer.File,
+    @Body() meta: UploadParseDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    if (!file) {
+      throw new BadRequestException('请上传文件（form-data 字段名: file）');
+    }
+    // return {
+    //   message:'解析成功'
+    // };
+    return this.documentService.uploadAndCreateDocument(file, meta, user);
+  }
+}

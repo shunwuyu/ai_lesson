@@ -709,3 +709,102 @@ SetMetadata + Reflector + Guard` 实现**基于角色 / 权限的鉴权**。
 ## decorators
 
 decorators 目录存放自定义装饰器，用来给接口打标记、便捷注入信息（如 @Public、@CurrentUser）。
+
+## 文件解析
+
+### 数据表分析
+```sql
+CREATE TABLE IF NOT EXISTS kh_document (
+id BIGINT PRIMARY KEY,
+title VARCHAR NOT NULL,
+content_id VARCHAR NOT NULL UNIQUE,
+summary VARCHAR,
+category_id BIGINT,
+team_id BIGINT,
+author_id BIGINT,
+cover_image VARCHAR,
+tags VARCHAR,
+status SMALLINT NOT NULL DEFAULT 0,
+remark VARCHAR,
+view_count INT NOT NULL DEFAULT 0,
+like_count INT NOT NULL DEFAULT 0,
+comment_count INT NOT NULL DEFAULT 0,
+favourite_count INT NOT NULL DEFAULT 0,
+word_count INT NOT NULL DEFAULT 0,
+publish_time TIMESTAMP,
+is_public BOOLEAN NOT NULL DEFAULT false,
+created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+create_by BIGINT,
+update_by BIGINT,
+deleted BOOLEAN NOT NULL DEFAULT false
+);
+
+mongodb 
+db.createCollection("document_content");
+db.document_content.createIndex({ documentId: 1 }, { unique: true });
+db.document_content.createIndex({ deleted: 1 });
+```
+
+把文档元信息、状态、权限、审核数据放在 PostgreSQL，方便做关联查询、团队权限、流程管控；大段正文存在 MongoDB，通过`content_id`关联两边。PG 负责结构化业务逻辑，Mongo 存不适合关系库的长文本，各司其职，适配 RAG 文档管理。
+
+MongoDB 是面向文档的 NoSQL 数据库，以 BSON 文档存储数据，适合存储结构灵活、大块文本类数据。
+
+  MongoDB 仅存文档正文。document_content 集合存文档解析后的全文内容，通过 content_id 与 PostgreSQL 中
+  kh_document 表关联，正文与元数据分离存储。
+
+  正文是大文本（Markdown，可能几 KB 到几 MB），不适合放 PG 这张「高频查元数据」的表里。
+
+  具体拆开：
+
+  1. 查询模式不同，避免拖慢元数据
+     kh_document 表承载的是列表、筛选、分页、排序这类频繁小字段查询。若把几 MB 的正文塞进同一行，每次
+     SELECT 列表（哪怕只取标题）也会把大字段带进内存/磁盘页，拖慢全表。正文和元数据分离，列表查询就轻了。
+  2. 数据类型天然不同
+     - 元数据是结构化、关系强的（作者、团队、权限、状态、外键），PG 关系型 + JOIN + 事务最合适。
+     - 正文是半结构化大文本（解析出的 Markdown），没有关系运算需求，就是「按 id 读/写一整块」，Mongo
+       的文档模型（_id 定位一条）正合适。
+  3. 扩展性
+     正文会随解析/版本迭代变化，甚至想换存储（对象存储、别的库）时，只动 document_content，不影响 PG
+     里的业务表。
+  4. 关联方式简单
+     一条 PG 行 ↔ 一条 Mongo 文档：
+     - kh_document.content_id（varchar）↔ Mongo 的 _id（ObjectId）
+     - document_content.documentId ↔ kh_document.id
+
+  一句话：PG 管「这个文档是谁的、什么状态」，Mongo 
+  管「这个文档写了什么」——元数据小字段高频查，正文大文本低频整块读，各用各擅长的库。
+
+- nestjs 引入mongodb
+- 架构图
+  1. 文件上传
+  支持多种格式文件上传
+  2. 解析器
+  用 PDF 解析器（langchain loader）读取文件，识别里面标题转成 markdown 二级标题，同时把文档里的图片提取出来单独保存。
+  解析器读出图片二进制，直接上传到咱们的 RustFS（S3 对象存储），拿到图片访问链接，把链接写进 Mongo 里的 markdown 正文，页面就能展示图片了。
+  图片解析器先做 OCR 识别图里文字，再用大模型生成图片内容描述，把文字和描述一起放进文档 markdown 里，给 RAG 检索用。
+  音频
+  语音转文本 STT 
+  视频解析
+  语音转文本 + 关键帧提取
+  为啥都要转成markdown 格式？
+  统一各类文件的输出格式且简约，方便后续切块向量化，同时天然支持图片链接，适配 RAG 处理。
+
+- nest g res document --no-spec
+- curl 
+  url 是命令行工具，用于发起网络请求，测试调用后端接口。
+  ```
+  curl -s -X POST http://localhost:3000/documents/upload/parse \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMDAwMDAwMDAwMDAwMDAwMDAxIiwidXNlcm5hbWUiOiJhZG1pbiIsInR5cGUiOiJhY2Nlc3MiLCJpYXQiOjE3OTU3NDg4MjEsImV4cCI6MTc5NTc1NjAyMX0.ohEwON4iUZR3_Pk63y9wxDHaQkYWcoG_6_B-5QMolY8" \
+  -F 'file=@./李先生_28岁_76761.pdf' \
+  -F 'authorId=10001' \
+  -F 'createBy=10001' | jq
+  ```
+  在test-files 目录下执行
+  -H header
+  -F  表单字段
+  jq 把接口返回的 JSON 字符串排版美化
+
+- pdf 上传
+  - RustFS 是轻量兼容 S3 协议的对象存储服务，用来存放知识库解析出来的图片、音视频等资源文件。
+  RustFS 基于 Rust、Apache2.0 协议，擅长小文件并发；MinIO 由 Go 开发、AGPL 协议，生态成熟，更适合大文件场景。
