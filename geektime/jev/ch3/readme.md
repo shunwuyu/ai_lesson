@@ -38,4 +38,6 @@ curl -i -X POST "https://ai-gateway.edgeone.link/v1/systemone" \
 
 - go mod init edgeone-systemone-demo
 - go get github.com/joho/godotenv
-- 
+
+
+answers 包含 3 项判定：choice 类型 department 判定为技术问题，score 类型 frustration 判定为有不满但克制，noul 类型 is_urgent 为 0.98 代表判定紧急。每项附带概率分布与置信度，usage 统计输入输出 token，用于计费。

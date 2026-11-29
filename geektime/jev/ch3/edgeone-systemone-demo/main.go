@@ -1,14 +1,14 @@
 package main
 
 import (
-	// 字节切片 `[]byte` qing、
+	// 字节切片 `[]byte`
 	// HTTP body 底层本身就是字节流
 	"bytes"
 	// JSON 编码器
 	"encoding/json"
 	// 格式化输出
 	"fmt"
-	// 输入输出
+	// 输入输出 网络IO 文件IO
 	"io"
 	// HTTP 请求
 	"net/http"
@@ -22,7 +22,10 @@ import (
 
 // Req 请求结构体
 type Req struct {
+	// 模型名称
+	// 使用标准库 `encoding/json` 序列化 / 反序列化时，这个字段在 JSON 里对应的 key 叫 `model`。
 	Model string `json:"model"`
+	// 状态描述
 	State string `json:"state"`
 	// `map`：键值对集合，类似 JS 对象
 	// `string`：键的类型，固定是字符串
@@ -30,6 +33,9 @@ type Req struct {
 	Questions map[string]QuestionDef `json:"questions"`
 }
 
+// **noul** 是否
+// **choice** 多选一
+// **score** 有序打分评级 criteria 是有序数组 返回浮点分值
 type QuestionDef struct {
 	Type         string `json:"type"`
 	Instructions string `json:"instructions"`
@@ -55,12 +61,17 @@ func main() {
 	// 构造请求体
 	reqBody := Req{
 		Model: "@makers/jev",
+		// state 就是送入 Jev 做判断的原始上下文 / 待判定素材 **代表当前待评判的状态**
 		// 整合失败
 		State: "Hi, I have been trying to connect my Stripe account for 3 days and the integration keeps failing. I am losing sales. Please help ASAP.",
+		// 结构化判断任务
 		Questions: map[string]QuestionDef{
+			// 部门
+			// 多选一
 			"department": {
 				Type:         "choice",
 				Instructions: "Which team should handle this",
+				// 预先定义好的判断标准
 				Criteria: map[string]string{
 					"billing":   "Payment or subscription issues",
 					"technical": "Bugs or integration problems",
