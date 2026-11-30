@@ -22,6 +22,7 @@ export class DocumentService {
     meta: UploadParseDto = {},
     actor: AuthUser,
   ) {
+    // 文件对象 -> 二进制缓冲区 
     if (!file?.buffer?.length) {
       throw new BadRequestException('文件不能为空');
     }
@@ -42,12 +43,12 @@ export class DocumentService {
 
     let parsedContent: string;
     try {
-      // parsedContent = await this.fileParserService.parse({
-      //   originalname: originalFilename,
-      //   // `file.buffer` 就是文件在内存里的二进制字节数据
-      //   buffer: file.buffer,
-      //   size: file.size,
-      // });
+      parsedContent = await this.fileParserService.parse({
+        originalname: originalFilename,
+        // `file.buffer` 就是文件在内存里的二进制字节数据
+        buffer: file.buffer,
+        size: file.size,
+      });
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
       const message = error instanceof Error ? error.message : String(error);

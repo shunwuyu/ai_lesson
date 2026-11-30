@@ -20,6 +20,7 @@
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
     "@nestjs-modules/mailer": "^4.0.0",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^12.1.0",
@@ -35,6 +36,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "ioredis": "^6.0.0",
+    "jszip": "^3.10.2",
     "mongoose": "^9.13.1",
     "nodemailer": "^10.6.0",
     "passport-jwt": "^4.0.1",

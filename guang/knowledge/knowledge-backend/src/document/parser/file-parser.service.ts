@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { getExtension } from './utils/markdown.util';
+import { MineruParser } from './mineru.parser';
+import { parsePlainText } from './parsers/plain-text.parser';
 
 // MinerU 是开源文档解析工具，用来把 PDF、图片、Office 文档高质量转成 Markdown。
 const MINERU_EXTENSIONS = new Set([
@@ -35,6 +37,8 @@ export interface ParseInput {
 
 @Injectable()
 export class FileParserService {
+  private readonly logger = new Logger(FileParserService.name);
+  constructor(private readonly mineru: MineruParser) {}
   /** 是否为已支持的扩展名（大小写不敏感） */
   isSupported(extension: string): boolean {
     return SUPPORTED_EXTENSIONS.has(extension?.toLowerCase());
@@ -44,7 +48,9 @@ export class FileParserService {
     return [...SUPPORTED_EXTENSIONS].join(', ');
   }
 
-  async parse(file: ParseInput) {
+  async parse(
+    file: ParseInput
+  ): Promise<string> {
     const extension = getExtension(file.originalname);
     if (!this.isSupported(extension)) {
       throw new BadRequestException(
@@ -57,9 +63,9 @@ export class FileParserService {
     }
 
     const start = Date.now();
-    // const result = MINERU_EXTENSIONS.has(extension)
-    //   ? await this.mineru.parse(file)
-    //   : parsePlainText(file.buffer);
+    const result = MINERU_EXTENSIONS.has(extension)
+      ? await this.mineru.parse(file)
+      : parsePlainText(file.buffer);
 
     // const elapsed = Date.now() - start;
     // this.logger.log(
@@ -73,5 +79,6 @@ export class FileParserService {
     // }
 
     // return result;
+    return "--------"
   }
 }

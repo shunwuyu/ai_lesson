@@ -22,6 +22,9 @@ export class DocumentController {
     }),
   )
   uploadAndParse(
+    // npm i multer
+    // npm i -D @types/multer
+    // 解析表单里的文件字段
     @UploadedFile() file: Express.Multer.File,
     @Body() meta: UploadParseDto,
     @CurrentUser() user: AuthUser,
@@ -29,6 +32,7 @@ export class DocumentController {
     if (!file) {
       throw new BadRequestException('请上传文件（form-data 字段名: file）');
     }
+    console.log(meta, '/////meta////');
     // return {
     //   message:'解析成功'
     // };

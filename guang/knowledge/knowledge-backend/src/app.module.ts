@@ -19,6 +19,7 @@ import { RedisModule } from './redis/redis.module';
 import { MailerModule } from '@nestjs-modules/mailer';
 import { MongooseModule } from '@nestjs/mongoose';
 import { DocumentModule } from './document/document.module';
+import { StorageModule } from './storage/storage.module';
 
 @Module({
   imports: [
@@ -77,6 +78,7 @@ import { DocumentModule } from './document/document.module';
     UserModule,
     TeamModule,
     SearchModule,
+    StorageModule,
     DocumentModule
   ],
   controllers: [AppController],
