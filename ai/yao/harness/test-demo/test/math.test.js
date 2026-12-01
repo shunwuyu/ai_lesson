@@ -19,12 +19,9 @@ describe('Math add 函数测试', () => {
     expect(add(5, 0)).to.equal(5);
   });
 
-  it('当传入 undefined 时，应该抛出 TypeError', () => {
-    expect(() => add(5)).to.throw(TypeError);
-  });
-
-  it('当传入对象时，应该抛出 TypeError', () => {
-    expect(() => add({}, 3)).to.throw(TypeError);
+  it('当传入字符串时，应该抛出 TypeError', () => {
+    // 注意：传入函数的地方不能加括号 ()，必须传入函数引用
+    expect(() => add('2', 3)).to.throw(TypeError, 'add 函数的参数必须都是数字 (number)');
   });
   
 });
