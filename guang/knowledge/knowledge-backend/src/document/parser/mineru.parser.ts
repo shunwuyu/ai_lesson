@@ -2,7 +2,11 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { RustfsService } from '../../storage/rustfs.service';
 import path from 'path';
-import { getExtension, cleanMarkdown } from './utils/markdown.util';
+import { 
+  getExtension, 
+  // 清理Markdown内容，移除空行、换行符等 
+  cleanMarkdown 
+} from './utils/markdown.util';
 import { randomUUID } from 'crypto';
 // 解压zip文件
 import JSZip from 'jszip';
@@ -18,9 +22,13 @@ interface BatchCreated {
 
 interface ExtractItem {
   file_name?: string;
+  // 任务状态（running/success/failed）
   state?: string;
+  // 解析产物压缩包下载地址
   full_zip_url?: string;
+  // 失败时的错误信息
   err_msg?: string;
+  // 进度，已解析页数 / 总页数
   extract_progress?: {
     extracted_pages?: number;
     total_pages?: number;
@@ -62,25 +70,49 @@ export class MineruParser {
     if (file.buffer.length > MAX_FILE_BYTES) {
       throw new BadRequestException('文件超过 MinerU 限制（200MB）');
     }
+    // 申请上传链接 → 
     const zipUrl = await this.submitAndWait(file);
     console.log(zipUrl, '----------|||||zipUrl----------');
+    // 下载解析产物压缩包
     const zipBytes = await this.downloadZip(zipUrl);
+    console.log(zipBytes, '----------|||||zipBytes----------');
     return this.markdownFromZip(zipBytes);
     // return ""
   }
+  // 接收 MinerU 返回的 zip 二进制包，解压取出`full.md`；
+  // 提取正文里用到的图片，批量上传到 RustFS
+  // 把 md 里本地图片路径替换成 RustFS 外网地址，
+  // 最后返回处理好的 Markdown 文本。
 
+  // MinerU 出来的 md 里写的是本地相对图片路径。
+  // 先算出每张图相对于 md 文件的路径，看看 md 里有没有这个路径，有就说明这张图被引用了。
+  // 把这些图传到 RustFS 拿到外网链接，记好【旧路径→新链接】的对应关系。
+  // 一个 `Map`（字典）存：
+// key 是原来 md 里的图片相对路径，value 是上传完得到的 RustFS 外网链接。
+  // 最后扫一遍全文，把 md 里旧的图片路径换成新地址。
+  // 解压 zip → 找出 md 里引用的图片 → 一张张上传 
+  // RustFS 拿到外网链接 → 把 md 里原来本地图片路径替换成新链接。
   private async markdownFromZip(zipBytes: Buffer): Promise<string> {
+    // 解压zip文件
     const zip = await JSZip.loadAsync(zipBytes);
     const mdEntry = Object.values(zip.files).find(
+      // `(^|\/)`：开头 或者 斜杠 `/`
+      // `full\.md`：匹配 `full.md`（`.`要转义）
+      // `$`：结尾
+      // `i`：不区分大小写
       (entry) => !entry.dir && /(^|\/)full\.md$/i.test(entry.name),
     );
     if (!mdEntry) {
       throw new BadRequestException('MinerU 结果中没有 full.md');
     }
-
+    // 读取 full.md 内容
+    // **把这个文件的二进制内容，读成字符串给你**，异步读取
     const markdown = await mdEntry.async('string');
+    // `Object.values(obj)`：取出对象所有**值**，放进数组返回，忽略键名。
     const imageEntries = Object.values(zip.files).filter((entry) => {
       if (!isZipImage(entry.name, entry.dir)) return false;
+      // 计算图片相对于 md 文件的路径
+      // `relativeImagePath(mdEntry.name, entry.name)`：把图片路径转成相对于 md 文件的路径
       const rel = relativeImagePath(mdEntry.name, entry.name);
       return markdown.includes(rel) || markdown.includes(`./${rel}`);
     });
@@ -98,9 +130,12 @@ export class MineruParser {
     const urlByPath = new Map<string, string>();
     for (const entry of imageEntries) {
       const rel = relativeImagePath(mdEntry.name, entry.name);
+      // 异步读取 zip 里这个文件条目，读出 Node.js 的 Buffer 二进制数据，用来上传图片。
       const bytes = await entry.async('nodebuffer');
       const ext = getExtension(entry.name);
+      // 上传图片到 RustFS
       const url = await this.rustfs.uploadBytes(bytes, {
+        // 上传到 RustFS 时，文件名是相对于 `document-images` 目录的
         fileName: path.posix.basename(entry.name),
         contentType: IMAGE_CONTENT_TYPES[ext] ?? 'application/octet-stream',
         prefix: 'document-images',
@@ -121,6 +156,11 @@ export class MineruParser {
         `下载 MinerU 解析结果失败（${response.status}）`,
       );
     }
+    // 把 HTTP 响应体（二进制）读进内存，转成 Node 的`Buffer`
+    // `Buffer.from(...)` ：把`ArrayBuffer` 包装成 Node 的`Buffer`
+    // **ArrayBuffer 就是单纯一块二进制内存，不能直接读写；是底层存储。**
+    // Uint8Array / Buffer 是建立在它之上的视图，用来读写里面的字节。
+    // <Buffer 68 65 6c 6c 6f 20 6d 69 6e 65 72 75>
     const bytes = Buffer.from(await response.arrayBuffer());
     if (!bytes.length) {
       throw new BadRequestException('MinerU 解析结果压缩包为空');
@@ -131,16 +171,19 @@ export class MineruParser {
   private async submitAndWait(file: MineruParseInput): Promise<string> {
     const token = this.token();
     const base = this.baseUrl();
+    // 路径里**最后的文件名 / 目录名**
     // path.basename() 在不同系统表现不一样  强制按 Linux/Mac 的规则来取
     // 浏览器在 Windows 上传文件，originalname 是 C:\folder\report.pdf
     // mac 上上传文件，originalname 是 /folder/folder/report.pdf
+    // indows 同时支持 `/` 和 `\`；Linux 只认 `/`。
     const fileName = path.posix.basename(file.originalname) || `file.${getExtension(file.originalname)}`;
     console.log(fileName, "fileName");
     const extension = getExtension(fileName);
     console.log(extension, "extension");
     const dataId = randomUUID();
-    // 提交文件解析请求
+    // 提交预签名 URL请求
     const created = await this.requestJson<BatchCreated>(
+      // 申请上传链接 + 创建解析批次 batch  批次
       `${base}/api/v4/file-urls/batch`,
       {
         method: 'POST',
@@ -151,27 +194,46 @@ export class MineruParser {
         body: JSON.stringify({
           files: [
             {
+              // 文件名
               name: fileName,
+              // 数据ID，用于关联解析结果
               data_id: dataId,
+              // 是否开启OCR识别
+              // **Optical Character Recognition**
+              // 把图片、扫描件里的文字，识别提取成可复制的文本。
               is_ocr: isImageExtension(extension),
             },
           ],
           // 模型版本
+          // 二选一：`pipeline` 传统分步识别，`vlm` 视觉大模型端到端解析。
           model_version: this.config.get<string>('MINERU_MODEL_VERSION', 'vlm'),
+          // 是否开启公式识别
+          // **Mathematic**
+          // 识别数学公式，提取出公式中的变量、函数、常量等。
           enable_formula: this.boolConfig('MINERU_ENABLE_FORMULA', true),
+          // 是否开启表格识别
+          // **Table**
+          // 识别表格，提取出表格中的数据。
           enable_table: this.boolConfig('MINERU_ENABLE_TABLE', true),
           language: this.config.get<string>('MINERU_LANGUAGE', 'ch'),
         }),
       },
     );
+    // MinerU 给这一组文件生成的**批次唯一标识**。
     const batchId = created.batch_id;
+    // MinerU 返回给你的**预签名上传地址**。
     const uploadUrl = created.file_urls?.[0];
     if (!batchId || !uploadUrl) {
       throw new BadRequestException('MinerU 未返回上传链接');
     }
 
     this.logger.log(`MinerU 已申请上传: batch=${batchId}, name=${fileName}`);
+    // 上传文件到 MinerU 服务器
     await this.uploadFile(uploadUrl, file.buffer);
+    // 上传只是把文件交过去，解析在它那边排队异步跑，你拿不到即时结果，
+    // 只能反复问「好了没」，等到 done 才给你压缩包地址。
+    // 它把文件丢进任务队列异步跑，HTTP 接口没法干等几分钟，
+    // 只能先回 batch_id 让你自己轮询。
     const interval = this.numberConfig('MINERU_POLL_INTERVAL_MS', 3000);
     const timeout = this.numberConfig('MINERU_POLL_TIMEOUT_MS', 600_000);
     const deadline = Date.now() + timeout;
@@ -180,6 +242,9 @@ export class MineruParser {
     while (Date.now() < deadline) {
       let items: ExtractItem[] = [];
       try {
+        // 带上 batch_id 轮询解析结果
+        // 如果还在处理中， 接口会正常返回（`code:0` ） 
+        // 只是当前项还没有`full_zip_url`
         const result = await this.requestJson<BatchResult>(
           `${base}/api/v4/extract-results/batch/${batchId}`,
           { headers: { Authorization: `Bearer ${token}` } },
@@ -230,13 +295,22 @@ export class MineruParser {
 
   /** 官方要求上传时不要带 Content-Type，否则签名链接可能拒绝 */
   private async uploadFile(uploadUrl: string, bytes: Buffer): Promise<void> {
+    // - `PUT /resource/key` —— 资源地址已知，客户端把内容整体写进去（创建或覆盖），幂等
+    // - `POST /collection` —— 地址未知，由服务端分配 ID 后才返回新资源位置
     const response = await fetch(uploadUrl, {
       method: 'PUT',
+      // nt8Array 是 8 位无符号整型数组，用来存放原始二进制字节数据，常用于文件、Blob 流转。
       body: new Uint8Array(bytes),
+      // 绑定中止信号 可随时取消请求、终止网络传输
+      // `120_000` 里的 `_` 是 JS 的**数字分隔符**，只是语法糖，
+      // 方便阅读，数值等于 120000（12 万毫秒 = 120 秒），运行时会忽略下划线。
+      // 超时时间 120 秒，超过时间未完成上传，自动取消请求。
       signal: AbortSignal.timeout(120_000),
     });
     if (!response.ok) {
+      // 上传失败，返回错误信息
       const detail = await response.text().catch(() => '');
+      // 截取前 180 个字符，避免返回信息过长
       throw new BadRequestException(
         `MinerU 文件上传失败（${response.status}）${detail.slice(0, 180)}`,
       );
@@ -304,6 +378,11 @@ function isZipImage(name: string, dir: boolean): boolean {
   if (normalized.includes('__MACOSX/') || normalized.endsWith('.DS_Store')) {
     return false;
   }
+  // `(^|\/)`：字符串开头 或者 `/`
+  // `images\/`：字面 `images/`
+  // `[^/]+`：一串**不是斜杠**的字符（文件名）
+  // `$`：末尾
+  // `i`：大小写不敏感
   if (!/(^|\/)images\/[^/]+$/i.test(normalized)) return false;
   return isImageExtension(getExtension(normalized));
 }
@@ -325,15 +404,23 @@ export function rewriteImageUrls(
   urlByPath: Map<string, string>,
 ): string {
   const replacements: Array<[string, string]> = [];
+  // 遍历所有图片路径
   for (const [rel, url] of urlByPath) {
+    // 把路径里的反斜杠替换为正斜杠，去掉开头的 `./`
     const normalized = rel.replace(/\\/g, '/').replace(/^\.\//, '');
+    // 为同一张图登记两种写法 替换时就能同时覆盖 Markdown 里的两种引用格式
+    // ./images/a.png images/a.png
     replacements.push([`./${normalized}`, url], [normalized, url]);
   }
+  // `images/a.png` 是`./images/a.png` 的子串。
+  // 如果先替换短的，md 里的`./images/a.png` 会变成`
+  // ./http://fs/xxx.png` ，多出一个`./` ，链接就废了；
   replacements.sort((a, b) => b[0].length - a[0].length);
 
   let result = markdown;
   for (const [from, url] of replacements) {
     if (result.includes(from)) {
+      // 替换 Markdown 里的图片路径 根据 from 替换为 url
       result = result.split(from).join(url);
     }
   }

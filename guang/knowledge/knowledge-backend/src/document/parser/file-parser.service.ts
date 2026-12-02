@@ -63,9 +63,19 @@ export class FileParserService {
     }
 
     const start = Date.now();
+    // 开源的文档解析引擎(S3 的预签名URL)  文档解析为
+    // 适合 RAG / 大模型使用的 Markdown、JSON 结构化内容，支持公式、表格识别与 OCR
+    // 申请上传链接 → 
+    // PUT 上传到 MinerU 云端 → 
+    // 轮询 batch 直到 done → 
+    // 下载结果 zip → 
+    // 解出 full.md → 
+    // 图片转存 RustFS 并改写链接 → 
+    // 清洗后返回。
     const result = MINERU_EXTENSIONS.has(extension)
       ? await this.mineru.parse(file)
       : parsePlainText(file.buffer);
+    console.log(result, '------parse------');
 
     // const elapsed = Date.now() - start;
     // this.logger.log(
