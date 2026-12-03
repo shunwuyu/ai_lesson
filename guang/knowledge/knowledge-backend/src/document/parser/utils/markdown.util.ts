@@ -32,3 +32,10 @@ export function getExtension(filename?: string | null): string {
   // 从**点后面第一位**开始截取
   return filename.slice(filename.lastIndexOf('.') + 1).toLowerCase();
 }
+
+/** 去掉扩展名作为文档标题；空文件名时返回「未命名文档」 */
+export function titleFromFilename(filename?: string | null): string {
+  if (!filename) return '未命名文档';
+  const idx = filename.lastIndexOf('.');
+  return idx > 0 ? filename.slice(0, idx) : filename;
+}

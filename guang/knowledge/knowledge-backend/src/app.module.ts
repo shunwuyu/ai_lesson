@@ -59,7 +59,9 @@ import { StorageModule } from './storage/storage.module';
           UserPermissionEntity,
           RolePermissionEntity,
           TeamEntity,
-          TeamMemberEntity
+          TeamMemberEntity,
+          DocumentEntity,
+          DocumentReviewEntity,
         ],
         synchronize: false,
         logging: ['query', 'error']

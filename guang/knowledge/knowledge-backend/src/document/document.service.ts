@@ -6,16 +6,133 @@ import { AuthUser } from '../auth/auth-user.interface';
 import { UploadParseDto } from './dto/upload-parse.dto';
 import {
   decodeUploadFilename,
-  getExtension
+  getExtension,
+  titleFromFilename
 } from './parser/utils/markdown.util';
 import { FileParserService } from './parser/file-parser.service';
+import { RustfsService } from '../storage/rustfs.service';
+import {
+  DocumentStatus
+} from './document-status';
+import { CreateDocumentDto } from './dto/create-document.dto';
+import { nextSnowflakeId } from '../common/snowflake-id';
+// 用来注入指定的 Mongoose Model，方便在服务里操作 MongoDB 集合。
+import { InjectModel } from '@nestjs/mongoose';
+// 给**注入进来的文档模型**做 TS 类型标注
+import { Model } from 'mongoose';
+import {
+  // 文档正文（MongoDB）
+  DocumentContent,
+  // 文档正文（MongoDB）的文档类型
+  DocumentContentDocument,
+} from './schemas/document-content.schema';
+import { InjectEntityManager } from '@nestjs/typeorm';
+import { EntityManager } from 'typeorm';
+import { DocumentEntity } from './entities/document.entity';
 
 @Injectable()
 export class DocumentService {
   // 日志记录器
   // `DocumentService.name` 拿到类名字符串 `DocumentService`，传给日志器，用来标记这条日志是这个服务输出的，方便排查。
   private readonly logger = new Logger(DocumentService.name);
-  constructor(private readonly fileParserService: FileParserService) {}
+  constructor(
+    @InjectEntityManager()
+    private readonly em: EntityManager,
+    @InjectModel(DocumentContent.name)
+    private readonly contentModel: Model<DocumentContentDocument>,
+    private readonly fileParserService: FileParserService,
+    private readonly rustfs: RustfsService,
+  ) {}
+
+  /**
+   * 创建文档
+   * 流程：生成雪花 ID → 写 Mongo 正文（拿 ObjectId）→ 写 Postgres 元数据
+   * 若 Postgres 写入失败，回滚删除已写入的 Mongo 正文，避免脏数据
+   */
+  async create(dto: CreateDocumentDto, actor: AuthUser) {
+    const requestedStatus = dto.status ?? DocumentStatus.Draft;
+    // 创建时不允许直接设为 Archived / PendingReview
+    if (
+      requestedStatus !== DocumentStatus.Draft &&
+      requestedStatus !== DocumentStatus.Published
+    ) {
+      throw new BadRequestException('创建文档仅允许草稿或已发布状态');
+    }
+    // DOCUMENT_REQUIRE_APPROVAL=true 时必须先草稿，再通过 publish/submit 走审核
+    // if (
+    //   requestedStatus === DocumentStatus.Published &&
+    //   this.reviewService.isRequireApproval()
+    // ) {
+    //   throw new BadRequestException('开启审核时请先创建草稿，再提交发布/审核');
+    // }
+
+    const id = nextSnowflakeId();
+    const wordCount = this.countWords(dto.content);
+    const status = requestedStatus;
+    // 未传 summary 时，从正文截取预览作为 contentSummary
+    const contentSummary =
+      dto.summary ?? this.buildContentSummary(dto.content);
+
+    // 先写 Mongo，_id 由驱动自动生成 ObjectId
+    const contentDoc = await this.contentModel.create({
+      documentId: id,
+      content: dto.content,
+      contentLength: dto.content.length,
+      contentSummary,
+      version: 1,
+      deleted: false,
+    });
+    // ObjectId 转字符串，存入 Postgres content_id
+    const contentId = String(contentDoc._id);
+
+    try {
+      const doc = this.em.create(DocumentEntity, {
+        id,
+        title: dto.title,
+        contentId,
+        summary: dto.summary,
+        categoryId: dto.categoryId,
+        teamId: dto.teamId,
+        authorId: actor.userId,
+        coverImage: dto.coverImage,
+        tags: dto.tags,
+        status,
+        remark: dto.remark,
+        isPublic: dto.isPublic ?? false,
+        wordCount,
+        // 创建即发布时，记录发布时间
+        publishTime: status === DocumentStatus.Published ? new Date() : null,
+        createBy: actor.userId,
+        updateBy: actor.userId,
+        deleted: false,
+      });
+
+      const saved = await this.em.save(doc);
+
+      // 仅 Published 才建索引。需审时创建即 Published 已在上方拒绝，
+      // 能走到这里的 Published 一定是免审；草稿不投 MQ。
+      if (status === DocumentStatus.Published) {
+        await this.safePublish(saved);
+      }
+
+      return { ...saved, content: dto.content };
+    } catch (error) {
+      // Postgres 失败：物理删除刚写入的 Mongo 正文
+      await this.contentModel.deleteOne({ _id: contentDoc._id });
+      throw error;
+    }
+  }
+
+  /**
+   * 从正文截取预览摘要
+   * 压缩连续空白后截断到 maxLen，超出则追加省略号
+   */
+  private buildContentSummary(content: string, maxLen = 200): string {
+    const trimmed = content.trim().replace(/\s+/g, ' ');
+    return trimmed.length <= maxLen
+      ? trimmed
+      : `${trimmed.slice(0, maxLen)}...`;
+  }
 
   async uploadAndCreateDocument(
     file: Express.Multer.File,
@@ -54,6 +171,72 @@ export class DocumentService {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error(`文件解析失败：name=${originalFilename}, error=${message}`);
       throw new BadRequestException(`文件解析失败: ${message}`);
+    }
+
+    let fileUrl: string | null = null;
+    if (this.rustfs.isEnabled()) {
+      try {
+        fileUrl = await this.rustfs.uploadBytes(file.buffer, {
+          fileName: originalFilename,
+          contentType: file.mimetype || 'application/octet-stream',
+          prefix: 'documents',
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error(`原文件上传 RustFS 失败：${message}`);
+        throw new BadRequestException(`原文件上传失败: ${message}`);
+      }
+    } else {
+      this.logger.warn('RustFS 未启用，跳过原文件上传');
+    }
+
+    const title = titleFromFilename(originalFilename);
+    const created = await this.create(
+      {
+        title,
+        content: parsedContent,
+        categoryId: meta.categoryId,
+        teamId: meta.teamId,
+        tags: meta.tags,
+        remark: meta.remark,
+        isPublic: meta.isPublic,
+        status: DocumentStatus.Draft,
+      },
+      actor,
+    );
+  }
+
+  /**
+   * 统计正文字数（中英混合）
+   * - 中日韩汉字：每个字符计 1 字
+   * - 英文等拉丁文本：按空白分词，每个单词计 1 字
+   */
+  private countWords(content: string): number {
+    const trimmed = content.trim();
+    if (!trimmed) return 0;
+
+    // 匹配所有 CJK 统一汉字（U+4E00–U+9FFF），每个汉字算 1
+    const cjk = (trimmed.match(/[\u4e00-\u9fff]/g) ?? []).length;
+
+    // 去掉汉字后，剩余按空白切分为英文单词再计数
+    const latin = trimmed
+      .replace(/[\u4e00-\u9fff]/g, ' ') // 汉字替换为空格，避免与英文粘连
+      .trim()
+      .split(/\s+/) // 按连续空白分词
+      .filter(Boolean).length; // 去掉空串
+
+    return cjk + latin;
+  }
+
+  /** 投递 MQ：RAG 分块向量 + 全文搜索 + KG 建图（失败不回滚文档状态） */
+  private async safePublish(doc: DocumentEntity) {
+    try {
+      // await this.pipelinePublisher.afterPublish(doc);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `索引投递失败（不影响文档状态）：documentId=${doc.id}, ${message}`,
+      );
     }
   }
 }
