@@ -809,6 +809,16 @@ MongoDB 是面向文档的 NoSQL 数据库，以 BSON 文档存储数据，适�
   - RustFS 是轻量兼容 S3 协议的对象存储服务，用来存放知识库解析出来的图片、音视频等资源文件。
   RustFS 基于 Rust、Apache2.0 协议，擅长小文件并发；MinIO 由 Go 开发、AGPL 协议，生态成熟，更适合大文件场景。
 
+## curl 
+brew install jq
+curl -s -X POST http://localhost:3000/auth/login -H 'Content-Type:application/json' -d '{"username":"user", "password":"123456"}' | jq -r '.accessToken'
+
+windows 
+winget install jqlang.jq
+
+curl -s -X POST http://localhost:3000/auth/login -H "Content-Type:application/json" -d "{\"username\":\"user\", \"password\":\"123456\"}"
+
+
 ## mineru
 
 比如你上传一份财报，问：“2025 年净利润多少？”
@@ -840,3 +850,196 @@ MinerU 怎么解决?
 
 https://mineru.net/apiManage/token
 
+## 上传解析模块
+
+上传解析阶段（documents/upload/parse）
+
+  POST /documents/upload/parse，form-data 字段 file 上传 李先生_28岁_76761.pdf。
+
+  1. 全局守卫链（APP_GUARD 注册顺序）
+    - JwtAuthGuard：验证 access token → JwtStrategy.validate 再查库构建 AuthUser
+    - RolesGuard：接口未标 @Roles，放行
+    - PermissionsGuard：接口标了 @RequirePermission('document:create')，admin 直接放行
+  2. 文件接收：FileInterceptor('file') 内存接收，限 200MB，无文件返回 400。
+  3. uploadAndCreateDocument 主流程：
+    - 解码中文文件名（Latin-1 → UTF-8），取扩展名 pdf，校验是否支持
+    - FileParserService.parse：pdf 属于 MINERU_EXTENSIONS，走 MinerU 云解析（不是本地 pdf-parse，那个 pdf.parser.ts
+  实际未被引用）
+        - 申请上传链接 → PUT 上传文件 → 轮询解析结果（默认 3s 间隔 / 600s 超时）→ 下载 zip
+      - 读 full.md，把 images/ 里的图片上传到 RustFS，并把 Markdown 里相对路径替换成对象存储 URL
+      - 结果经 cleanMarkdown 规范化，得到 Markdown 正文
+    - 原文件归档：若 RustFS 启用，把原始 PDF 上传到 documents/YYYY/MM/DD/ 并得到 fileUrl；未启用则跳过
+    - 创建草稿：标题取文件名（去掉扩展名），调 create(...)，状态固定为 Draft
+        - 先生成雪花 ID，统计字数、生成摘要
+      - 写 MongoDB document_content（正文 Markdown）拿 _id
+      - 写 PostgreSQL kh_document（元数据，content_id 关联 Mongo _id，author_id 为当前用户）
+      - Postgres 失败则回滚删掉刚写的 Mongo 正文
+    - 返回：documentId、title、fileUrl、contentLength、contentPreview（前 200 字）、status=0(草稿)。
+
+  三、重要结论
+
+  - 这次调用只创建草稿，不会发布、不会投 MQ、不会建 RAG 向量 / ES 搜索 / Neo4j 知识图谱索引。
+  - 后续要调用 PUT /documents/:id/publish（或审核通过）才会触发索引构建。
+  - 解析结果来自 MinerU 外部服务，所以需要配置 MINERU_API_TOKEN、MINERU_API_BASE 等，否则 PDF 解析会失败。
+
+  四、流程图
+
+  flowchart TD
+    A["客户端 admin / 123456"] --> B["POST /auth/login"]
+    B --> C["AuthService.login"]
+    C --> D["UserService.validateCredentials"]
+    D --> D1["查 kh_user by username"]
+    D1 -->|"不存在/禁用/未激活"| D2["401"]
+    D1 --> D3["bcrypt.compare 校验密码"]
+    D3 -->|"失败"| D2
+    D3 -->|"成功"| D4["加载 roles / permissions / teamIds"]
+    D4 --> D5["签发 accessToken + refreshToken"]
+    D5 --> E["返回 token 与 userInfo"]
+
+    E --> F["携带 Bearer accessToken<br/>POST /documents/upload/parse<br/>form-data: file=李先生_28岁_76761.pdf"]
+    F --> G["全局守卫链"]
+    G --> G1["JwtAuthGuard: 验证 JWT"]
+    G1 -->|"无效"| G0["401"]
+    G1 --> G2["RolesGuard: 未标 Roles, 放行"]
+    G2 --> G3["PermissionsGuard: document:create<br/>admin 直接放行"]
+    G3 --> H["FileInterceptor 内存接收文件, 限 200MB"]
+    H --> I["DocumentController.uploadAndParse"]
+    I --> J["DocumentService.uploadAndCreateDocument"]
+    J --> K["文件名解码 + 扩展名 pdf 校验"]
+    K --> L["FileParserService.parse"]
+
+    L --> M["MinerU 云解析"]
+    M --> M1["申请上传链接 batch"]
+    M1 --> M2["PUT 上传 PDF"]
+    M2 --> M3["轮询解析结果直到 done"]
+    M3 --> M4["下载 zip, 读取 full.md"]
+    M4 --> M5["图片上传 RustFS 并回写 URL"]
+    M5 --> N["得到 Markdown 正文"]
+
+    N --> O["RustFS 上传原文件 PDF"]
+    O --> P["create 创建草稿"]
+    P --> P1["写 MongoDB document_content"]
+    P1 --> P2["写 PostgreSQL kh_document, status=Draft"]
+    P2 --> P3["Draft 不投递 MQ / 不建索引"]
+    P3 --> Q["返回 documentId + title + fileUrl + 预览 + Draft"]
+
+  需要的话，我可以再把「发布后的索引构建链路」（MQ → chunking → embedding → ES/向量/知识图谱）也画出来。
+
+✻ Brewed for 1m 44s
+
+❯ 那就画吧, 把索引构建也加到流程后面 
+
+⏺ Read 13 files (ctrl+o to expand)
+
+⏺ 已读完 pipeline、MQ、review 相关代码。索引构建的入口和分支如下，然后把完整流程图补在后面。
+
+  索引构建入口
+
+  上传解析只是草稿（Draft），不建索引。真正触发索引的是「发布」：
+
+  - PUT /documents/:id/publish
+    - DOCUMENT_REQUIRE_APPROVAL=false → directPublish 直接置 Published 并建索引
+    - DOCUMENT_REQUIRE_APPROVAL=true（默认）→ submitForReview 置 PendingReview，审核通过 approveReview 后才置 Published
+  并建索引
+
+  发布成功后调用 DocumentPipelinePublisher.afterPublish(doc)，并行投递三路 MQ：
+  ┌────────┬────────────────────┬─────────────────────────────────────┬─────────────────────────────┐
+  │  通道  │       消费者       │                编排                 │            落库             │
+  ├────────┼────────────────────┼─────────────────────────────────────┼─────────────────────────────┤
+  │ RAG    │ RAG_REINDEX_QUEUE  │ 清旧块 → 分块 → Embedding           │ ES kh_chunk（dense_vector） │
+  ├────────┼────────────────────┼─────────────────────────────────────┼─────────────────────────────┤
+  │ Search │ SEARCH_INDEX_QUEUE │ 读 PG 元数据 + Mongo 全文           │ ES kh_document              │
+  ├────────┼────────────────────┼─────────────────────────────────────┼─────────────────────────────┤
+  │ KG     │ KG_GRAPH_QUEUE     │ 清旧图 → 建文档/块 → LLM 抽实体关系 │ Neo4j                       │
+  └────────┴────────────────────┴─────────────────────────────────────┴─────────────────────────────┘
+  完整流程图
+
+  flowchart TD
+    %% 阶段 A：登录
+    A1["POST /auth/login<br/>(admin / 123456)"] --> A2["校验用户名 / 密码 / 账户状态"]
+    A2 -->|"通过"| A3["加载 roles / permissions / teamIds"]
+    A3 --> A4["签发 accessToken + refreshToken"]
+    A4 --> B1
+
+    %% 阶段 B：上传解析
+    B1["POST /documents/upload/parse<br/>file=李先生_28岁_76761.pdf"] --> B2["JWT + 权限守卫"]
+    B2 --> B3["内存接收文件, ≤200MB"]
+    B3 --> B4["FileParserService.parse<br/>MinerU 云解析"]
+    B4 --> B5["得到 Markdown 正文"]
+    B5 --> B6["RustFS 上传原文件"]
+    B6 --> B7["创建草稿 Draft<br/>Mongo 正文 + PG 元数据"]
+    B7 --> B8["返回 documentId<br/>不建索引"]
+    B8 --> C1
+
+    %% 阶段 C：发布 / 审核
+    C1["PUT /documents/:id/publish"] --> C2{"DOCUMENT_REQUIRE_APPROVAL?"}
+    C2 -->|"false 免审"| C3["directPublish<br/>status = Published"]
+    C2 -->|"true 需审(默认)"| C4["submitForReview<br/>status = PendingReview"]
+    C4 --> C5["approveReview 审核通过<br/>status = Published"]
+    C3 --> D0
+    C5 --> D0
+
+    %% 阶段 D：索引构建
+    D0["DocumentPipelinePublisher.afterPublish<br/>并行投递三路 MQ"] --> D1
+    D0 --> D2
+    D0 --> D3
+
+    subgraph RAG["RAG 向量索引"]
+      D1["RAG 队列"] --> D1a["清旧向量块"]
+      D1a --> D1b["ChunkingService 分块"]
+      D1b --> D1c["EmbeddingService 向量化"]
+      D1c --> D1d["写 ES kh_chunk<br/>dense_vector"]
+    end
+
+    subgraph SEARCH["全文搜索索引"]
+      D2["Search 队列"] --> D2a["读 PG 元数据 + Mongo 全文"]
+      D2a --> D2b["写 ES kh_document"]
+    end
+
+    subgraph KG["知识图谱构建"]
+      D3["KG 队列"] --> D3a["清旧图"]
+      D3a --> D3b["MERGE 文档节点"]
+      D3b --> D3c["ChunkingService 分块"]
+      D3c --> D3d["MERGE chunk + HAS_CHUNK"]
+      D3d --> D3e["ExtractionService<br/>LLM 抽实体关系"]
+      D3e --> D3f["写 Neo4j<br/>Entity / MENTIONS / RELATED_TO"]
+    end
+
+  要点：
+
+  - 三路是并行异步的，互不阻塞，投递失败只打日志，不回滚文档的 Published 状态。
+  - RAG 和 KG 都复用同一套 ChunkingService 分块，保证向量块与图谱块粒度一致。
+  - RAG 重建前会先 deleteByDocId 清旧块；KG 重建前也会先删旧图，避免重复发布导致脏数据。
+  - Search 只写一篇文档级记录，不写块级向量。
+
+✻ Cooked for 1m 9s
+
+❯ 那么在这个流程里rustfs 有啥用呢? 不是文档存到mongodb 中去了吗?                                                            
+                                                                 
+⏺ 对，文档正文（Markdown 文本）确实存 MongoDB，但 RustFS 存的是二进制文件，两者分工不同，不冲突。                           
+                                                                                                                            
+  三处存储的分工                                                                                                            
+  ┌───────────────────────────┬────────────────────────────────────────────────────────┬─────────────────────────────┐
+  │           存储            │                         存什么                         │          对应代码           │      
+  ├───────────────────────────┼────────────────────────────────────────────────────────┼─────────────────────────────┤      
+  │ PostgreSQL kh_document    │ 文档元数据：标题、作者、状态、分类、字数、contentId 等 │ document.service.ts:112-131 │
+  ├───────────────────────────┼────────────────────────────────────────────────────────┼─────────────────────────────┤
+  │ MongoDB document_content  │ 解析后的正文 Markdown 文本 + 摘要、版本号              │ document.service.ts:100-107 │
+  ├───────────────────────────┼────────────────────────────────────────────────────────┼─────────────────────────────┤
+  │ RustFS（S3 兼容对象存储） │ 二进制文件：原始 PDF + 解析出来的图片                  │ 见下面                      │
+  └───────────────────────────┴────────────────────────────────────────────────────────┴─────────────────────────────┘
+  RustFS 在这个流程里的两个用途
+
+  1. 存原始上传文件
+  解析完成后，把原始 李先生_28岁_76761.pdf 上传到 RustFS，返回 fileUrl（document.service.ts:533-548）。
+  用途：下载原件、溯源、前端展示「原文件」链接。MongoDB 里并不存这个 PDF 字节。
+  2. 存 MinerU 解析结果里的图片
+  MinerU 返回的 zip 里有 images/ 目录，代码把每张图片上传 RustFS，再把 Markdown 里的相对路径 images/xxx.png 替换成 RustFS
+  公开 URL（mineru.parser.ts:230-244）。
+  所以 MongoDB 的 Markdown 正文里，图片只是 URL 字符串，图片字节在 RustFS。
+
+  为什么正文不存 RustFS，图片/原文件不存 Mongo
+
+  - MongoDB 适合存文本：正文要被读取、分块、向量化、全文检索，存 JSON 文本最方便。
+  - RustFS 适合存二进制/大文件：PDF 和图片字节大、不需要被检索，放对象存储可以做 CDN 加速、浏览器直接访问 URL，也避免 Mongo
+  被大文件拖累。
