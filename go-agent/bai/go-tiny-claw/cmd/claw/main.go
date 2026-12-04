@@ -1,12 +1,16 @@
 package main
 
 import (
+	// 控制上下文 从头传到尾
+	// 发个取消信号 让正在跑的大模型调用和工具执行赶紧收手
+	// 定闹钟 设个超时时间 到点自动喊停，不会傻等
+	// 塞点小信息 请求 ID、用户 token），一路带到最里层，省得每个函数都加参数
 	"context"
 	"log"
 	"os"
 
-	"github.com/yourname/go-tiny-claw/internal/engine"
-	"github.com/yourname/go-tiny-claw/internal/schema"
+	"github.com/shunwuyu/go-tiny-claw/internal/engine"
+	"github.com/shunwuyu/go-tiny-claw/internal/schema"
 )
 
 // 升级版 Mock Provider
@@ -25,6 +29,7 @@ func (m *mockProvider) Generate(ctx context.Context, msgs []schema.Message, tool
 
 	// 如果工具列表不为空，说明这是 Phase 2: Action 阶段
 	m.turn++
+
 	if m.turn == 1 {
 		// 第一轮 Action：顺着刚才的 Thinking，精准调用工具
 		return &schema.Message{
@@ -37,6 +42,7 @@ func (m *mockProvider) Generate(ctx context.Context, msgs []schema.Message, tool
 	}
 
 	// 第二轮 Action：直接总结退出
+	// 创建一个 Message 结构体实例，同时返回它的指针 。
 	return &schema.Message{
 		Role:    schema.RoleAssistant,
 		Content: "根据工具返回的结果，我看到了 main.go，任务圆满完成！",

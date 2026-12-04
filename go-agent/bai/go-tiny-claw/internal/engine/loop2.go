@@ -11,7 +11,7 @@ import (
 )
 
 // AgentEngine 是微型 OS 的核心驱动
-type AgentEngine struct {
+type AgentEngine2 struct {
 	// 私有字段，外部不能直接访问
 	provider provider.LLMProvider
 	registry tools.Registry
@@ -23,7 +23,7 @@ type AgentEngine struct {
 // NewAgentEngine 创建一个 AgentEngine 实例
 // *AgentEngine 是指针类型，返回类型是这个地址
 // New 开头一般是**构造函数**
-func NewAgentEngine(p provider.LLMProvider, r tools.Registry, workDir string) *AgentEngine {
+func NewAgentEngine2(p provider.LLMProvider, r tools.Registry, workDir string) *AgentEngine {
 	// 新建结构体，拿它的地址。
 	return &AgentEngine{
 		provider: p,
@@ -35,7 +35,7 @@ func NewAgentEngine(p provider.LLMProvider, r tools.Registry, workDir string) *A
 // Run 启动 Agent 的生命周期
 // AgentEngine的方法
 // Go 习惯靠返回 error 告诉外面有没有出错，error 不为空就是失败了。 为空就是成功了
-func (e *AgentEngine) Run(ctx context.Context, userPrompt string) error {
+func (e *AgentEngine) Run2(ctx context.Context, userPrompt string) error {
 	log.Printf("[Engine] 引擎启动，锁定工作区: %s\n", e.WorkDir)
 
 	// 1. 初始化会话的 Context (上下文内存)

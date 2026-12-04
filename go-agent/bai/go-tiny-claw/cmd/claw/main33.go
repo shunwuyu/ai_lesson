@@ -20,14 +20,14 @@ import (
 // ==========================================
 // 1. 伪造的大模型 Provider
 // ==========================================
-type mockProvider struct {
+type mockProvider1 struct {
 	turn int
 }
 
 // 模拟大模型的响应：第一轮请求执行 bash，第二轮输出最终结果
 // `(m *mockProvider)` 叫做 **指针接收者（pointer receiver）**
 // 给 `*mockProvider` 这个类型绑定一个方法 `Generate`
-func (m *mockProvider) Generate(ctx context.Context, msgs []schema.Message, _ []schema.ToolDefinition) (*schema.Message, error) {
+func (m *mockProvider1) Generate(ctx context.Context, msgs []schema.Message, _ []schema.ToolDefinition) (*schema.Message, error) {
 	m.turn++
 	if m.turn == 1 {
 		return &schema.Message{
@@ -48,11 +48,11 @@ func (m *mockProvider) Generate(ctx context.Context, msgs []schema.Message, _ []
 // ==========================================
 // 2. 伪造的 Tool Registry
 // ==========================================
-type mockRegistry struct{}
+type mockRegistry1 struct{}
 
-func (m *mockRegistry) GetAvailableTools() []schema.ToolDefinition { return nil }
+func (m *mockRegistry1) GetAvailableTools() []schema.ToolDefinition { return nil }
 
-func (m *mockRegistry) Execute(ctx context.Context, call schema.ToolCall) schema.ToolResult {
+func (m *mockRegistry1) Execute(ctx context.Context, call schema.ToolCall) schema.ToolResult {
 	// 直接返回一段伪造的终端输出
 	return schema.ToolResult{
 		ToolCallID: call.ID,
@@ -64,7 +64,7 @@ func (m *mockRegistry) Execute(ctx context.Context, call schema.ToolCall) schema
 // ==========================================
 // 3. 组装运行
 // ==========================================
-func main() {
+func main1() {
 	// 获取当前执行目录作为 WorkDir 物理边界
 	workDir, _ := os.Getwd()
 	// `:=` 短变量声明 声明变量 + 自动推导类型 + 赋值
