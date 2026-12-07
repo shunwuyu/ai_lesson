@@ -1,4 +1,8 @@
-import { Injectable, BadRequestException, 
+import { 
+  Injectable, 
+  BadRequestException, 
+  NotFoundException,
+  ForbiddenException,
   // 日志记录器
   Logger 
 } from '@nestjs/common';
@@ -29,6 +33,13 @@ import {
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { EntityManager } from 'typeorm';
 import { DocumentEntity } from './entities/document.entity';
+import { 
+  canWriteDocument,
+} from './document-access';
+import {
+  canPublishFrom
+} from './document-status'
+import { DocumentPipelinePublisher } from '../mq/document-pipeline.publisher';
 
 @Injectable()
 export class DocumentService {
@@ -40,8 +51,10 @@ export class DocumentService {
     private readonly em: EntityManager,
     @InjectModel(DocumentContent.name)
     private readonly contentModel: Model<DocumentContentDocument>,
+    // 文件解析服务 
     private readonly fileParserService: FileParserService,
     private readonly rustfs: RustfsService,
+    private readonly pipelinePublisher: DocumentPipelinePublisher,
   ) {}
 
   /**
@@ -160,9 +173,12 @@ export class DocumentService {
 
     let parsedContent: string;
     try {
+      // 调用文件解析服务，把原始文件字节解析成文档正文文本。
       parsedContent = await this.fileParserService.parse({
         originalname: originalFilename,
         // `file.buffer` 就是文件在内存里的二进制字节数据
+        // `file` 是元信息对象，解析器只认字节。
+        // 文件内存里的二进制字节 
         buffer: file.buffer,
         size: file.size,
       });
@@ -231,7 +247,7 @@ export class DocumentService {
   /** 投递 MQ：RAG 分块向量 + 全文搜索 + KG 建图（失败不回滚文档状态） */
   private async safePublish(doc: DocumentEntity) {
     try {
-      // await this.pipelinePublisher.afterPublish(doc);
+      await this.pipelinePublisher.afterPublish(doc);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(
@@ -239,4 +255,97 @@ export class DocumentService {
       );
     }
   }
+  /**
+   * 发布文档
+   * - 需审核：Draft / Published → PendingReview（不索引）
+   * - 免审：Draft / Published / Archived → Published + 索引
+  */
+  async publish(id: string, actor: AuthUser) {
+    this.logger.log(`发布文档：documentId=${id}`);
+    // typeorm psql 总管
+    const doc = await this.em.findOne(DocumentEntity, {
+      where: { id, deleted: false },
+    });
+
+    if (!doc) {
+      throw new NotFoundException(`Document ${id} not found`);
+    }
+
+    this.assertWritable(doc, actor);
+    
+    if (!canPublishFrom(doc.status)) {
+      throw new BadRequestException('当前文档状态不允许发布');
+    }
+    // 文档当前还在审核中，不允许再发布一次
+    if (doc.status === DocumentStatus.PendingReview) {
+      throw new BadRequestException('文档审核中，请等待审核结果');
+    }
+
+    // if (this.reviewService.isRequireApproval()) {
+    //   // 草稿或已发布：进入待审，不建索引；来自 Published 时 submitForReview 内会清旧索引
+    //   if (
+    //     doc.status === DocumentStatus.Draft ||
+    //     doc.status === DocumentStatus.Published
+    //   ) {
+    //     const saved = await this.reviewService.submitForReview(id, actor);
+    //     const content = await this.loadContent(saved.contentId);
+    //     return { ...saved, content };
+    //   }
+    // }
+
+    return this.directPublish(id, actor);
+  }
+  // 判断当前用户能不能修改这篇文档
+  private assertWritable(doc: DocumentEntity, actor: AuthUser) {
+    if (!canWriteDocument(doc, actor)) {
+      throw new ForbiddenException('无权修改该文档');
+    }
+  }  
+
+  /**
+   * 免审直接发布
+   * 也供 DocumentReviewService.approveReview 间接使用（审核通过后 status→Published）
+   */
+  async directPublish(id: string, actor?: AuthUser) {
+    const doc = await this.em.findOne(DocumentEntity, {
+      where: { id, deleted: false },
+    });
+
+    if (!doc) {
+      throw new NotFoundException(`Document ${id} not found`);
+    }
+
+    if (
+      doc.status !== DocumentStatus.Draft &&
+      doc.status !== DocumentStatus.Published &&
+      doc.status !== DocumentStatus.Archived &&
+      doc.status !== DocumentStatus.PendingReview
+    ) {
+      throw new BadRequestException('当前文档状态不允许发布');
+    }
+
+    doc.status = DocumentStatus.Published;
+
+    doc.publishTime = new Date();
+    if (actor?.userId) doc.updateBy = actor.userId;
+    
+    const saved = await this.em.save(doc);
+    const content = await this.loadContent(saved.contentId);
+    await this.safePublish(saved);
+
+    this.logger.log(`文档发布成功：documentId=${id}`);
+    return { ...saved, content };
+  }
+
+  /** 从 Mongo 读取正文（详情 / 发布响应） */
+  private async loadContent(contentId: string): Promise<string> {
+    const contentDoc = await this.contentModel
+      .findOne({ _id: contentId, deleted: false })
+      .lean();
+    return contentDoc?.content ?? '';
+  }
+
+  
 }
+
+

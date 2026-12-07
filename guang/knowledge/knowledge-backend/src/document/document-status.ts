@@ -19,3 +19,16 @@ export enum DocumentStatus {
   /** 待审核（提交发布后、审核完成前） */
   PendingReview = 3,
 }
+
+/**
+ * PUT publish 允许的来源状态
+ * Archived 可重新上架；PendingReview 在 publish 内单独拦截（不可重复提审）
+ */
+export function canPublishFrom(status: DocumentStatus): boolean {
+  return (
+    status === DocumentStatus.Draft ||
+    status === DocumentStatus.Published ||
+    status === DocumentStatus.Archived ||
+    status === DocumentStatus.PendingReview
+  );
+}

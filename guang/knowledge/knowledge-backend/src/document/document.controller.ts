@@ -1,4 +1,4 @@
-import { Controller, Post, UseInterceptors, Body, UploadedFile, BadRequestException } from '@nestjs/common';
+import { Controller, Post, UseInterceptors, Body, UploadedFile, BadRequestException, Put, Param } from '@nestjs/common';
 import { DocumentService } from './document.service';
 import { RequirePermission } from '../auth/decorators/require-permission.decorator';
 import { PermissionCode } from '../common/constants/permissions';
@@ -37,5 +37,12 @@ export class DocumentController {
     //   message:'解析成功'
     // };
     return this.documentService.uploadAndCreateDocument(file, meta, user);
+  }
+
+  /** 发布文档（需审核时进入待审；免审则直接发布并投递 MQ） */
+  @Put(':id/publish')
+  @RequirePermission(PermissionCode.documentEdit)
+  publish(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.documentService.publish(id, user);
   }
 }

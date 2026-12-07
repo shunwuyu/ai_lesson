@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
+// 获取文件扩展名
 import { extname } from 'path';
 
 export interface UploadBytesOptions {
@@ -93,6 +94,8 @@ export class RustfsService implements OnModuleInit {
 
   /** 上传字节，返回可访问 URL：{publicBase}/{bucket}/{key} */
   async uploadBytes(
+    // Uint8Array通用字节数组，只有基础能力
+    // Buffer Uint8Array 的加强版 多了很多方便处理二进制的工具方法 比如 toString
     bytes: Buffer | Uint8Array,
     options: UploadBytesOptions,
   ): Promise<string> {
@@ -103,13 +106,16 @@ export class RustfsService implements OnModuleInit {
     }
 
     await this.ensureBucket();
-
+    // 匹配字符串开头或结尾连续的斜杠，用来去掉首尾斜杠。
     const prefix = (options.prefix ?? 'documents').replace(/^\/+|\/+$/g, '');
     const ext = extname(options.fileName) || guessExt(options.contentType);
+    // 
     const safeBase = sanitizeBaseName(options.fileName);
+    // 前缀 日期 文件名 随机数 扩展名
     const key = `${prefix}/${formatDatePath()}/${safeBase}-${randomUUID()}${ext}`;
+    // 果 `bytes` 已经是 Buffer 就直接用，否则转成 Buffer。Uint8Array
     const body = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
-
+    // 上传文件到 RustFS 
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -119,7 +125,7 @@ export class RustfsService implements OnModuleInit {
         ContentLength: body.length,
       }),
     );
-
+    // 先获得URL, 再上传， 因为要等待
     const url = `${this.publicBaseUrl}/${this.bucket}/${key}`;
     this.logger.log(
       `RustFS 上传成功: key=${key}, size=${body.length}, url=${url}`,
@@ -162,11 +168,19 @@ function formatDatePath(): string {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}/${m}/${day}`;
 }
-
+// **清洗、规范化、净化**
 function sanitizeBaseName(fileName: string): string {
+  // 移除文件扩展名
+  // 兜底值 file
   const base = fileName.replace(/\.[^.]+$/, '') || 'file';
+  // 移除特殊字符，保留字母数字下划线中划线点
+  // 截取前64个字符 ^ 取反 
+  // `\w`：字母、数字、下划线
+  // `\u4e00-\u9fff`：中文字符范围
+
   return base
     .replace(/[^\w\u4e00-\u9fff.-]+/g, '_')
+    // 截取前64个字符
     .slice(0, 64);
 }
 

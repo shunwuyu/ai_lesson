@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/shunwuyu/go-tiny-claw-ch2/internal/provider"
-	"github.com/shunwuyu/go-tiny-claw-ch2/internal/schema"
-	"github.com/shunwuyu/go-tiny-claw-ch2/internal/tools"
+	"github.com/shunwuyu/go-tiny-claw-ch3/internal/provider"
+	"github.com/shunwuyu/go-tiny-claw-ch3/internal/schema"
+	"github.com/shunwuyu/go-tiny-claw-ch3/internal/tools"
 )
 
 type AgentEngine struct {

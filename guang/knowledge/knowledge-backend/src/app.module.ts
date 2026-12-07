@@ -17,9 +17,13 @@ import { TeamEntity } from './team/entities/team.entity';
 import { TeamMemberEntity } from './team/entities/team-member.entity';
 import { RedisModule } from './redis/redis.module';
 import { MailerModule } from '@nestjs-modules/mailer';
+// MongooseModule 是封装 mongoose 的模块
+// 用来在 Nest 项目中便捷注册、配置 MongoDB 连接与模型。
 import { MongooseModule } from '@nestjs/mongoose';
 import { DocumentModule } from './document/document.module';
 import { StorageModule } from './storage/storage.module';
+import { DocumentEntity } from './document/entities/document.entity';
+import { DocumentReviewEntity } from './document/entities/document-review.entity';
 
 @Module({
   imports: [
@@ -67,6 +71,8 @@ import { StorageModule } from './storage/storage.module';
         logging: ['query', 'error']
       }),
     }),
+    // `useFactory` 配合 `inject`，让 MongooseModule 异步从配置服务
+    // 读取 MongoDB 连接地址，支持动态配置。
     MongooseModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

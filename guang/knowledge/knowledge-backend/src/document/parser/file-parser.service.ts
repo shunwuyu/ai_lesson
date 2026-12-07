@@ -77,18 +77,17 @@ export class FileParserService {
       : parsePlainText(file.buffer);
     console.log(result, '------parse------');
 
-    // const elapsed = Date.now() - start;
-    // this.logger.log(
-    //   `文件解析完成: name=${file.originalname}, format=${extension}, chars=${result.length}, elapsed=${elapsed}ms`,
-    // );
+    const elapsed = Date.now() - start;
+    this.logger.log(
+      `文件解析完成: name=${file.originalname}, format=${extension}, chars=${result.length}, elapsed=${elapsed}ms`,
+    );
 
-    // if (!result?.trim()) {
-    //   throw new BadRequestException(
-    //     '文件解析结果为空，请确认文件包含可提取的文本内容',
-    //   );
-    // }
+    if (!result?.trim()) {
+      throw new BadRequestException(
+        '文件解析结果为空，请确认文件包含可提取的文本内容',
+      );
+    }
 
-    // return result;
-    return "--------"
+    return result;
   }
 }
