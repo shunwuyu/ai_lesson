@@ -25,7 +25,9 @@ func NewZhipuOpenAIProvider(model string) *OpenAIProvider {
 		log.Println("警告：未找到 .env 文件，将使用系统环境变量")
 	}
 	apiKey := os.Getenv("DEEPSEEK_API_KEY")
+	fmt.Println(apiKey, "----------------")
 	if apiKey == "" {
+		// 严重错误，停止正常执行
 		panic("请设置 DEEPSEEK_API_KEY 环境变量")
 	}
 	baseURL := "https://api.deepseek.com/v1"

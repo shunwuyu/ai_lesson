@@ -51,8 +51,8 @@ func main() {
 	}
 
 	workDir, _ := os.Getwd()
-
-	llmProvider := provider.NewZhipuOpenAIProvider("deepseek-v4-flash")
+	// llmProvider := provider.NewZhipuOpenAIProvider("deepseek-v4-flash")
+	llmProvider := provider.NewZhipuClaudeProvider("deepseek-v4-flash")
 	registry := &mockRegistry{}
 
 	eng := engine.NewAgentEngine(llmProvider, registry, workDir, false)

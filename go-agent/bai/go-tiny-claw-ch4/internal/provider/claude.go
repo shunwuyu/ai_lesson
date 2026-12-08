@@ -6,15 +6,20 @@ import (
 	"fmt"
 	"log"
 	"os"
-
-	"github.com/joho/godotenv"
+	"strings"
 
 	"go-tiny-claw-ch4/internal/schema"
 
+	"github.com/joho/godotenv"
+
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 )
 
+const defaultMaxTokens = 4096
+
+// ClaudeProvider 通过 Anthropic 协议接入大模型（此处为智谱 GLM 的 Claude 兼容端点）
 type ClaudeProvider struct {
 	client anthropic.Client
 	model  string
@@ -28,95 +33,77 @@ func NewZhipuClaudeProvider(model string) *ClaudeProvider {
 	if apiKey == "" {
 		panic("请设置 DEEPSEEK_API_KEY 环境变量")
 	}
-	baseURL := "https://api.deepseek.com/v1"
+	baseURL := "https://api.deepseek.com/anthropic"
 	return &ClaudeProvider{
-		client: anthropic.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseURL)),
-		model:  model,
+		client: anthropic.NewClient(
+			option.WithAPIKey(apiKey),
+			option.WithBaseURL(baseURL),
+		),
+		model: model,
 	}
 }
 
 func (p *ClaudeProvider) Generate(ctx context.Context, msgs []schema.Message, availableTools []schema.ToolDefinition) (*schema.Message, error) {
-	var anthropicMsgs []anthropic.MessageParam
-	var systemPrompt string
+	var systemBlocks []anthropic.TextBlockParam
+	var claudeMsgs []anthropic.MessageParam
 
 	for _, msg := range msgs {
 		switch msg.Role {
 		case schema.RoleSystem:
-			systemPrompt = msg.Content
+			// Anthropic 协议没有 system 角色，系统提示词单独放在 top-level 的 System 字段
+			systemBlocks = append(systemBlocks, anthropic.TextBlockParam{Text: msg.Content})
+
 		case schema.RoleUser:
 			if msg.ToolCallID != "" {
-				anthropicMsgs = append(anthropicMsgs, anthropic.NewUserMessage(
+				// 工具执行结果必须以 tool_result 块的形式放在 user 消息里
+				claudeMsgs = append(claudeMsgs, anthropic.NewUserMessage(
 					anthropic.NewToolResultBlock(msg.ToolCallID, msg.Content, false),
 				))
 			} else {
-				anthropicMsgs = append(anthropicMsgs, anthropic.NewUserMessage(
+				claudeMsgs = append(claudeMsgs, anthropic.NewUserMessage(
 					anthropic.NewTextBlock(msg.Content),
 				))
 			}
+
 		case schema.RoleAssistant:
 			var blocks []anthropic.ContentBlockParamUnion
 			if msg.Content != "" {
 				blocks = append(blocks, anthropic.NewTextBlock(msg.Content))
 			}
 			for _, tc := range msg.ToolCalls {
-				// 新版 SDK：手动构造 ToolUse block
-				var inputMap map[string]interface{}
-				_ = json.Unmarshal(tc.Arguments, &inputMap)
-				blocks = append(blocks, anthropic.ContentBlockParamUnion{
-					OfToolUse: &anthropic.ToolUseBlockParam{
-						ID:    tc.ID,
-						Name:  tc.Name,
-						Input: inputMap,
-					},
-				})
+				blocks = append(blocks, anthropic.NewToolUseBlock(tc.ID, tc.Arguments, tc.Name))
 			}
+			// 空 assistant 消息在 Anthropic 协议里非法，直接跳过
 			if len(blocks) > 0 {
-				anthropicMsgs = append(anthropicMsgs, anthropic.NewAssistantMessage(blocks...))
+				claudeMsgs = append(claudeMsgs, anthropic.NewAssistantMessage(blocks...))
 			}
 		}
 	}
 
-	var anthropicTools []anthropic.ToolUnionParam
+	var claudeTools []anthropic.ToolUnionParam
 	for _, toolDef := range availableTools {
-		// ToolInputSchemaParam 是结构体，需要通过 Properties 字段填充
-		// InputSchema 里的 "properties" 值取出来赋给它
-		var properties map[string]any
-		var required []string
-
-		if m, ok := toolDef.InputSchema.(map[string]interface{}); ok {
-			if p, ok := m["properties"].(map[string]interface{}); ok {
-				properties = p
-			}
-			if r, ok := m["required"].([]string); ok {
-				required = r
-			}
-		}
-
-		tp := anthropic.ToolParam{
-			Name:        toolDef.Name,
-			Description: anthropic.String(toolDef.Description),
-			InputSchema: anthropic.ToolInputSchemaParam{
-				Properties: properties,
-				Required:   required,
+		claudeTools = append(claudeTools, anthropic.ToolUnionParam{
+			OfTool: &anthropic.ToolParam{
+				Name:        toolDef.Name,
+				Description: param.NewOpt(toolDef.Description),
+				// ExtraFields 会原样写入 JSON schema（type/properties/required 等）
+				InputSchema: anthropic.ToolInputSchemaParam{
+					ExtraFields: toSchemaMap(toolDef.InputSchema),
+				},
 			},
-		}
-		anthropicTools = append(anthropicTools, anthropic.ToolUnionParam{OfTool: &tp})
+		})
 	}
 
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(p.model),
-		MaxTokens: 4096,
-		Messages:  anthropicMsgs,
+		MaxTokens: defaultMaxTokens,
+		Messages:  claudeMsgs,
 	}
-
-	if systemPrompt != "" {
-		params.System = []anthropic.TextBlockParam{
-			{Text: systemPrompt},
-		}
+	if len(systemBlocks) > 0 {
+		params.System = systemBlocks
 	}
-
-	if len(anthropicTools) > 0 {
-		params.Tools = anthropicTools
+	if len(claudeTools) > 0 {
+		params.Tools = claudeTools
 	}
 
 	resp, err := p.client.Messages.New(ctx, params)
@@ -124,23 +111,38 @@ func (p *ClaudeProvider) Generate(ctx context.Context, msgs []schema.Message, av
 		return nil, fmt.Errorf("Claude/Zhipu API 请求失败: %w", err)
 	}
 
-	resultMsg := &schema.Message{
-		Role: schema.RoleAssistant,
-	}
+	resultMsg := &schema.Message{Role: schema.RoleAssistant}
+	var textParts []string
 
 	for _, block := range resp.Content {
 		switch block.Type {
 		case "text":
-			resultMsg.Content += block.Text
+			textParts = append(textParts, block.Text)
 		case "tool_use":
-			argsBytes, _ := json.Marshal(block.Input)
+			toolUse := block.AsToolUse()
 			resultMsg.ToolCalls = append(resultMsg.ToolCalls, schema.ToolCall{
-				ID:        block.ID,
-				Name:      block.Name,
-				Arguments: argsBytes,
+				ID:        toolUse.ID,
+				Name:      toolUse.Name,
+				Arguments: toolUse.Input,
 			})
 		}
 	}
+	resultMsg.Content = strings.Join(textParts, "")
 
 	return resultMsg, nil
+}
+
+func toSchemaMap(v interface{}) map[string]interface{} {
+	if m, ok := v.(map[string]interface{}); ok {
+		return m
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil
+	}
+	return m
 }

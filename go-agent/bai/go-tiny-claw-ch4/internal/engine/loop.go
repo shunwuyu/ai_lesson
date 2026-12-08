@@ -56,6 +56,7 @@ func (e *AgentEngine) Run(ctx context.Context, userPrompt string) error {
 			if err != nil {
 				return fmt.Errorf("Thinking 阶段生成失败: %w", err)
 			}
+			fmt.Println(thinkResp.Content)
 			if thinkResp.Content != "" {
 				fmt.Printf("🧠 [内部思考 Trace]: %s\n", thinkResp.Content)
 				contextHistory = append(contextHistory, *thinkResp)
