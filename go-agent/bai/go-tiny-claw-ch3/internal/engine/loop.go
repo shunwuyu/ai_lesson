@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"log"
 
-	schema "github.com/shunwuyu/go-tiny-claw-ch3/internal/provider"
-	"github.com/shunwuyu/go-tiny-claw-ch3/internal/tools"
+	"go-tiny-claw-ch3/internal/provider"
+	"go-tiny-claw-ch3/internal/schema"
+	"go-tiny-claw-ch3/internal/tools"
 )
 
 type AgentEngine struct {
@@ -57,6 +58,7 @@ func (e *AgentEngine) Run(ctx context.Context, userPrompt string) error {
 			}
 			if thinkResp.Content != "" {
 				fmt.Printf("🧠 [内部思考 Trace]: %s\n", thinkResp.Content)
+				// thinkResp 本身是指针， `*thinkResp` 是解引用，拿到它指向的结构体值
 				contextHistory = append(contextHistory, *thinkResp)
 			}
 		}

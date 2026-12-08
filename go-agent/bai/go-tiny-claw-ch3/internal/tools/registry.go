@@ -1,9 +1,10 @@
+// internal/tools/registry.go
 package tools
 
 import (
 	"context"
 
-	"github.com/shunwuyu/go-tiny-claw-ch3/internal/schema"
+	"go-tiny-claw-ch3/internal/schema"
 )
 
 type Registry interface {
