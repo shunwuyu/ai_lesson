@@ -94,12 +94,17 @@ export class MineruParser {
   // RustFS 拿到外网链接 → 把 md 里原来本地图片路径替换成新链接。
   private async markdownFromZip(zipBytes: Buffer): Promise<string> {
     // 解压zip文件
+    // JSZip 是前端库，用来在浏览器 / Node 里读写、生成和解压 zip 压缩包。
     const zip = await JSZip.loadAsync(zipBytes);
+    console.log(zip, '--------');
+    // 查找 full.md 文件 
+    // MinerU 解析后输出的 full.md，是合并全部页面、保留图文表格的完整文档 Markdown，多用于 RAG。
     const mdEntry = Object.values(zip.files).find(
       // `(^|\/)`：开头 或者 斜杠 `/`
       // `full\.md`：匹配 `full.md`（`.`要转义）
       // `$`：结尾
       // `i`：不区分大小写
+      // 非目录 
       (entry) => !entry.dir && /(^|\/)full\.md$/i.test(entry.name),
     );
     if (!mdEntry) {
@@ -110,13 +115,13 @@ export class MineruParser {
     const markdown = await mdEntry.async('string');
     // `Object.values(obj)`：取出对象所有**值**，放进数组返回，忽略键名。
     const imageEntries = Object.values(zip.files).filter((entry) => {
+      // entry 是 zip 里的一个文件条目， entry.dir 是是否是目录， entry.name 是它的文件名。
       if (!isZipImage(entry.name, entry.dir)) return false;
-      // 计算图片相对于 md 文件的路径
-      // `relativeImagePath(mdEntry.name, entry.name)`：把图片路径转成相对于 md 文件的路径
+      // 算出图片相对 full.md 的路径，用来匹配正文引用。
       const rel = relativeImagePath(mdEntry.name, entry.name);
       return markdown.includes(rel) || markdown.includes(`./${rel}`);
     });
-
+    // 没有图片就跳过上传，直接返回清洗后的 markdown。
     if (!imageEntries.length) {
       return cleanMarkdown(markdown);
     }
@@ -126,9 +131,13 @@ export class MineruParser {
         '解析结果包含图片，但 RustFS 未启用，无法替换图片地址',
       );
     }
-
+    // `urlByPath` 是一本对照表
+    // 旧图片路径 → RustFS 新链接。
+    // 循环把每张图传上去，边传边记。最后重扫 markdown，
+    // 把旧路径全换成新链接；替换时按路径从长到短，避免`./` 残留。
     const urlByPath = new Map<string, string>();
     for (const entry of imageEntries) {
+      // 原文件路径
       const rel = relativeImagePath(mdEntry.name, entry.name);
       // 异步读取 zip 里这个文件条目，读出 Node.js 的 Buffer 二进制数据，用来上传图片。
       const bytes = await entry.async('nodebuffer');
@@ -148,6 +157,7 @@ export class MineruParser {
   }
 
   private async downloadZip(zipUrl: string): Promise<Buffer> {
+    // 下载解析产物压缩包
     const response = await fetch(zipUrl, {
       signal: AbortSignal.timeout(120_000),
     });
@@ -161,11 +171,13 @@ export class MineruParser {
     // **ArrayBuffer 就是单纯一块二进制内存，不能直接读写；是底层存储。**
     // Uint8Array / Buffer 是建立在它之上的视图，用来读写里面的字节。
     // <Buffer 68 65 6c 6c 6f 20 6d 69 6e 65 72 75>
+    // 底层原始内存块
     const bytes = Buffer.from(await response.arrayBuffer());
     if (!bytes.length) {
       throw new BadRequestException('MinerU 解析结果压缩包为空');
     }
     this.logger.log(`MinerU 结果已下载: bytes=${bytes.length}`);
+    // 返回 二进制 buffer
     return bytes;
   }
   private async submitAndWait(file: MineruParseInput): Promise<string> {
@@ -258,6 +270,7 @@ export class MineruParser {
 
       const item = items[0];
       const state = item?.state ?? 'waiting';
+      // 状态切换时打印日志
       if (state !== lastState) {
         const progress = item?.extract_progress;
         const pages =
@@ -267,7 +280,7 @@ export class MineruParser {
         this.logger.log(`MinerU 解析状态: batch=${batchId}, state=${state}${pages}`);
         lastState = state;
       }
-
+      // 解析完成，返回压缩包地址
       if (item?.state === 'done') {
         if (!item.full_zip_url) {
           throw new BadRequestException('MinerU 解析完成但未返回结果压缩包');
@@ -279,7 +292,8 @@ export class MineruParser {
           `MinerU 解析失败: ${item.err_msg || '未知错误'}`,
         );
       }
-
+      // 等待下一次轮询
+      // 每次轮询间隔 3 秒
       await sleep(interval);
     }
     throw new BadRequestException(
@@ -299,7 +313,8 @@ export class MineruParser {
     // - `POST /collection` —— 地址未知，由服务端分配 ID 后才返回新资源位置
     const response = await fetch(uploadUrl, {
       method: 'PUT',
-      // nt8Array 是 8 位无符号整型数组，用来存放原始二进制字节数据，常用于文件、Blob 流转。
+      // unint8Array 是 8 位无符号整型数组，用来存放原始二进制字节数据，常用于文件、Blob 流转。
+      // 直接发原始二进制流
       body: new Uint8Array(bytes),
       // 绑定中止信号 可随时取消请求、终止网络传输
       // `120_000` 里的 `_` 是 JS 的**数字分隔符**，只是语法糖，
@@ -374,7 +389,11 @@ function sleep(ms: number): Promise<void> {
 
 function isZipImage(name: string, dir: boolean): boolean {
   if (dir) return false;
+  // \\：在正则里，反斜杠是转义字符，所以要用两个反斜杠 \\ 来表示“一个真实的反斜杠”
+  // windows \ 统一为linux 
+  // 转为 /
   const normalized = name.replace(/\\/g, '/');
+  // 过滤 macOS 特殊文件
   if (normalized.includes('__MACOSX/') || normalized.endsWith('.DS_Store')) {
     return false;
   }
@@ -388,10 +407,13 @@ function isZipImage(name: string, dir: boolean): boolean {
 }
 
 /** 相对 full.md 所在目录的路径，与 Markdown 里的 `images/...` 对齐 */
+// mdEntryName是 full.md 文件的路径， imageEntryName是图片文件的路径
 function relativeImagePath(mdEntryName: string, imageEntryName: string): string {
   const mdPath = mdEntryName.replace(/\\/g, '/');
   const imagePath = imageEntryName.replace(/\\/g, '/');
+  // mdPath 的目录
   const mdDir = path.posix.dirname(mdPath);
+  // 计算图片相对于 md 文件的路径
   const rel = path.posix.relative(mdDir === '.' ? '' : mdDir, imagePath);
   if (rel && !rel.startsWith('..')) return rel;
   const idx = imagePath.toLowerCase().lastIndexOf('images/');

@@ -22,6 +22,7 @@ import { MailerModule } from '@nestjs-modules/mailer';
 import { MongooseModule } from '@nestjs/mongoose';
 import { DocumentModule } from './document/document.module';
 import { StorageModule } from './storage/storage.module';
+import { MqModule } from './mq/mq.module';
 import { DocumentEntity } from './document/entities/document.entity';
 import { DocumentReviewEntity } from './document/entities/document-review.entity';
 
@@ -87,6 +88,7 @@ import { DocumentReviewEntity } from './document/entities/document-review.entity
     TeamModule,
     SearchModule,
     StorageModule,
+    MqModule,
     DocumentModule
   ],
   controllers: [AppController],

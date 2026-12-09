@@ -40,6 +40,7 @@ export class DocumentController {
   }
 
   /** 发布文档（需审核时进入待审；免审则直接发布并投递 MQ） */
+  // 发布是整体状态切换，PUT 表示资源状态被完整替换。
   @Put(':id/publish')
   @RequirePermission(PermissionCode.documentEdit)
   publish(@Param('id') id: string, @CurrentUser() user: AuthUser) {

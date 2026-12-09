@@ -3,7 +3,9 @@ export function cleanMarkdown(text: string): string {
   if (!text) return '';
   return text
     .replace(/\r\n/g, '\n')
+    // 把 4 个或更多连续的空行，压缩成 3 个换行符
     .replace(/\n{4,}/g, '\n\n\n')
+    // 去掉首尾空白
     .trim();
 }
 
