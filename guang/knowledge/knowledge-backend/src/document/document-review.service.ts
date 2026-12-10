@@ -60,8 +60,9 @@ export class DocumentReviewService {
     if (!canSubmitReview(doc.status)) {
       throw new BadRequestException('只有草稿或已发布状态的文档才能提交审核');
     }
-
+    // 检查是否已提交待审任务
     const pending = await this.em.findOne(DocumentReviewEntity, {
+      // IsNull 为空
       where: { documentId, reviewResult: IsNull() },
     });
     // 同一文档同时只能有一条待审记录
@@ -81,7 +82,10 @@ export class DocumentReviewService {
     doc.status = DocumentStatus.PendingReview;
     if (actor?.userId) doc.updateBy = actor.userId;
     const saved = await this.em.save(doc);
-
+    // 若来自 Published，先清索引（审核期间不可检索）
+    // 调 safeUnpublish 投 MQ，让 pipeline 清掉该文档在 
+    // ES 里的分块/文档索引、Neo4j 里的图谱节点关系等检索侧数据。
+    // PG 元数据和 Mongo 正文都不动，状态转为待审——目的是审核期间这篇文档不再被搜到。
     if (beforeStatus === DocumentStatus.Published) {
       // await this.safeUnpublish(documentId);
     }
@@ -99,19 +103,28 @@ export class DocumentReviewService {
     reviewerName: string,
     reviewComment?: string,
   ): Promise<DocumentEntity> {
+    // 检查待审记录是否存在
     const review = await this.findPendingReviewOrThrow(reviewId);
-
+    // 审核通过
     review.reviewResult = ReviewResult.Approved;
+    // 审核人信息
     review.reviewerId = reviewerId;
+    // 审核人姓名
     review.reviewerName = reviewerName;
+    // 审核意见
     review.reviewComment = reviewComment ?? null;
+    // 审核时间
     review.reviewedAt = new Date();
     await this.em.save(review);
-
+    // 跟新文档
     const doc = await this.findDocumentOrThrow(review.documentId);
+    // 文档状态转为已发布
     doc.status = DocumentStatus.Published;
+    // 发布时间
     doc.publishTime = new Date();
+    // 保存文档
     const saved = await this.em.save(doc);
+    // 发布成功后通过 MQ 投递索引构建任务（ES 全文 + 向量 + Neo4j 图谱）
     await this.safePublish(saved);
 
     this.logger.log(`审核通过：reviewId=${reviewId}, documentId=${doc.id}`);
@@ -219,6 +232,8 @@ export class DocumentReviewService {
 
   private async safePublish(doc: DocumentEntity) {
     try {
+      // 发消息小哥 
+      // 发布或下架文档时，把文档 ID 往队列里一扔就完事，后面建索引、清索引的活儿由 pipeline 那边慢慢干，不用等
       await this.pipelinePublisher.afterPublish(doc);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

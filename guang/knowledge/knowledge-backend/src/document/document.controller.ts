@@ -6,10 +6,19 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthUser } from '../auth/auth-user.interface';
 import { UploadParseDto } from './dto/upload-parse.dto';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RoleCode } from 'src/common/constants/roles';
+import { ReviewDecisionDto } from './dto/review.dto';
+import { DocumentReviewService } from './document-review.service';
+
+
 
 @Controller('documents')
 export class DocumentController {
-  constructor(private readonly documentService: DocumentService) {}
+  constructor(
+    private readonly documentService: DocumentService,
+    private readonly reviewService: DocumentReviewService,
+  ) {}
 
   @Post('upload/parse') 
   @RequirePermission(PermissionCode.documentCreate)
@@ -44,6 +53,24 @@ export class DocumentController {
   @Put(':id/publish')
   @RequirePermission(PermissionCode.documentEdit)
   publish(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    // console.log(id, user);
     return this.documentService.publish(id, user);
+  }
+
+  /** 审核通过 → 文档 Published + 重建索引 */
+  @Post('reviews/tasks/:taskId/approve')
+  @Roles(RoleCode.REVIEWER, RoleCode.ADMIN)
+  @RequirePermission(PermissionCode.documentReview)
+  approveReview(
+    @Param('taskId') taskId: string,
+    @Body() dto: ReviewDecisionDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.reviewService.approveReview(
+      taskId,
+      user.userId,
+      user.realName ?? user.username,
+      dto.reviewComment,
+    );
   }
 }

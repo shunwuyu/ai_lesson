@@ -40,6 +40,7 @@ import {
   canPublishFrom
 } from './document-status'
 import { DocumentPipelinePublisher } from '../mq/document-pipeline.publisher';
+import { DocumentReviewService } from './document-review.service';
 
 @Injectable()
 export class DocumentService {
@@ -54,6 +55,7 @@ export class DocumentService {
     // 文件解析服务 
     private readonly fileParserService: FileParserService,
     private readonly rustfs: RustfsService,
+    private readonly reviewService: DocumentReviewService,
     private readonly pipelinePublisher: DocumentPipelinePublisher,
   ) {}
 
@@ -270,7 +272,7 @@ export class DocumentService {
     if (!doc) {
       throw new NotFoundException(`Document ${id} not found`);
     }
-
+    // 判断当前用户能不能修改这篇文档
     this.assertWritable(doc, actor);
     
     if (!canPublishFrom(doc.status)) {
@@ -280,19 +282,21 @@ export class DocumentService {
     if (doc.status === DocumentStatus.PendingReview) {
       throw new BadRequestException('文档审核中，请等待审核结果');
     }
-
-    // if (this.reviewService.isRequireApproval()) {
-    //   // 草稿或已发布：进入待审，不建索引；来自 Published 时 submitForReview 内会清旧索引
-    //   if (
-    //     doc.status === DocumentStatus.Draft ||
-    //     doc.status === DocumentStatus.Published
-    //   ) {
-    //     const saved = await this.reviewService.submitForReview(id, actor);
-    //     const content = await this.loadContent(saved.contentId);
-    //     return { ...saved, content };
-    //   }
-    // }
-
+    // 审核开关开着时，草稿或已发布的文档点发布 → 
+    // 走 submitForReview 进待审队列，不建索引、不上线，等审核员拍板。
+    // 
+    if (this.reviewService.isRequireApproval()) {
+      // 草稿或已发布：进入待审，不建索引；来自 Published 时 submitForReview 内会清旧索引
+      if (
+        doc.status === DocumentStatus.Draft ||
+        doc.status === DocumentStatus.Published
+      ) {
+        const saved = await this.reviewService.submitForReview(id, actor);
+        const content = await this.loadContent(saved.contentId);
+        return { ...saved, content };
+      }
+    }
+    
     return this.directPublish(id, actor);
   }
   // 判断当前用户能不能修改这篇文档
@@ -341,6 +345,9 @@ export class DocumentService {
   private async loadContent(contentId: string): Promise<string> {
     const contentDoc = await this.contentModel
       .findOne({ _id: contentId, deleted: false })
+      // 让查询结果返回普通的 JavaScript 对象（POJO），跳过把结果包装成 Mongoose Document 实例的过程 。
+      // `findOne()` 返回的是`DocumentContentDocument` （Mongoose 文档实例）
+      // 只读 场景 
       .lean();
     return contentDoc?.content ?? '';
   }

@@ -8,6 +8,8 @@ import {
   DocumentContent,
   DocumentContentSchema,
 } from './schemas/document-content.schema';
+import { DocumentReviewService } from './document-review.service';
+import { PipelineModule } from '../pipeline/pipeline.module';
 
 
 @Module({
@@ -15,13 +17,15 @@ import {
     MongooseModule.forFeature([
       { name: DocumentContent.name, schema: DocumentContentSchema },
     ]),
+    PipelineModule
   ],
   controllers: [DocumentController],
   providers: [
     DocumentService,
     FileParserService,
     MineruParser,
+    DocumentReviewService
   ],
-  exports: [DocumentService,FileParserService],
+  exports: [DocumentService,FileParserService, DocumentReviewService],
 })
 export class DocumentModule {}

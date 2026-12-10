@@ -21,7 +21,8 @@ export enum DocumentStatus {
 }
 
 /**
- * PUT publish 允许的来源状态
+ * PUT publish 允许的来源状态‘
+ * 四种状态都允许发布，等于不拦截
  * Archived 可重新上架；PendingReview 在 publish 内单独拦截（不可重复提审）
  */
 export function canPublishFrom(status: DocumentStatus): boolean {
