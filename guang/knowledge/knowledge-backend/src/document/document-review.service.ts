@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { EntityManager, IsNull } from 'typeorm';
 import { nextSnowflakeId } from '../common/snowflake-id';
+// 发消息的小哥 流水线 发布者
 import { DocumentPipelinePublisher } from '../mq/document-pipeline.publisher';
 import { canSubmitReview, DocumentStatus } from './document-status';
 import { DocumentEntity } from './entities/document.entity';

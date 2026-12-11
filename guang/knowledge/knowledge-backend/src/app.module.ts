@@ -25,6 +25,7 @@ import { StorageModule } from './storage/storage.module';
 import { MqModule } from './mq/mq.module';
 import { DocumentEntity } from './document/entities/document.entity';
 import { DocumentReviewEntity } from './document/entities/document-review.entity';
+import { PipelineModule } from './pipeline/pipeline.module';
 
 @Module({
   imports: [
@@ -68,7 +69,7 @@ import { DocumentReviewEntity } from './document/entities/document-review.entity
           DocumentEntity,
           DocumentReviewEntity,
         ],
-        synchronize: false,
+        synchronize: true,
         logging: ['query', 'error']
       }),
     }),
@@ -89,7 +90,8 @@ import { DocumentReviewEntity } from './document/entities/document-review.entity
     SearchModule,
     StorageModule,
     MqModule,
-    DocumentModule
+    DocumentModule,
+    PipelineModule,
   ],
   controllers: [AppController],
   providers: [AppService],

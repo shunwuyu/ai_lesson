@@ -1,6 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { PipelineModule } from '../pipeline/pipeline.module';
-// import { DocumentPipelineConsumer } from './document-pipeline.consumer';
+import { DocumentPipelineConsumer } from './document-pipeline.consumer';
 import { DocumentPipelinePublisher } from './document-pipeline.publisher';
 import { RabbitMqService } from './rabbitmq.service';
 
@@ -10,7 +10,7 @@ import { RabbitMqService } from './rabbitmq.service';
   providers: [
     RabbitMqService,
     DocumentPipelinePublisher,
-    // DocumentPipelineConsumer,
+    DocumentPipelineConsumer,
   ],
   exports: [
     RabbitMqService, 
