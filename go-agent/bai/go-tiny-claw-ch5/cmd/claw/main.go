@@ -26,7 +26,8 @@ func main() {
 	workDir, _ := os.Getwd()
 
 	// 2. 初始化真实的大脑 (指向智谱 GLM-4.5，使用上一讲的 OpenAI 适配器)
-	llmProvider := provider.NewDeepseekOpenAIProvider("deepseek-v4-flash")
+	// llmProvider := provider.NewDeepseekOpenAIProvider("deepseek-v4-flash")
+	llmProvider := provider.NewDeepSeekClaudeProvider("deepseek-v4-flash")
 
 	// 3. 初始化真实的 Tool Registry
 	registry := tools.NewRegistry()
