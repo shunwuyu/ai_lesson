@@ -21,6 +21,9 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",
+    "@elastic/elasticsearch": "^9.6.1",
+    "@langchain/core": "^1.5.4",
+    "@langchain/textsplitters": "^1.0.2",
     "@nestjs-modules/mailer": "^4.0.0",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^12.1.0",
@@ -32,6 +35,8 @@
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/typeorm": "^11.0.3",
     "@types/multer": "^2.3.0",
+    "amqp-connection-manager": "^5.0.0",
+    "amqplib": "^2.0.1",
     "bcryptjs": "^3.0.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
@@ -44,9 +49,7 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "snowflake-id": "^1.1.0",
-    "typeorm": "0.3.27",
-    "amqp-connection-manager": "^5.0.0",
-    "amqplib": "^2.0.1"
+    "typeorm": "0.3.27"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
