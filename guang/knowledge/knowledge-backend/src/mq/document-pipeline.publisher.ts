@@ -71,7 +71,19 @@ export class DocumentPipelinePublisher {
   }
 
   private async triggerSearchIndex(documentId: string) {
-
+    const message: SearchIndexMessage = {
+      taskId: randomUUID(),
+      type: 'INDEX',
+      documentId,
+    };
+    const ok = await this.rabbit.publish(
+      SEARCH_INDEX_EXCHANGE,
+      SEARCH_RK_INDEX,
+      message,
+    );
+    this.logger.log(
+      `ES 搜索索引${ok ? '已投递' : '投递失败'}：documentId=${documentId}, taskId=${message.taskId}`,
+    );
   }
 
   private async triggerSearchDelete(documentId: string) {

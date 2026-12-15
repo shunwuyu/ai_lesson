@@ -12,8 +12,9 @@ export class EmbeddingService {
 
   constructor(config: ConfigService) {
     this.dimension = Number(config.get('EMBEDDING_DIMENSION', 1024));
+    // 批量嵌入大小，DashScope 最大 10
     const configuredBatch = Number(config.get('EMBEDDING_BATCH_SIZE', 10));
-
+    
     const batchSize = Math.min(
       Number.isFinite(configuredBatch) && configuredBatch > 0
         ? configuredBatch
@@ -63,7 +64,7 @@ export class EmbeddingService {
   /** 批量嵌入（内部按 EMBEDDING_BATCH_SIZE 切片） */
   async embedBatch(texts: string[]): Promise<number[][]> {
     if (!texts.length) return [];
-
+    // 你把所有切片一次性丢给 embedBatch，它内部自己按10片一批循环取、批批调 API，直到全算完拼回来。
     const vectors = await this.embeddings.embedDocuments(texts);
     this.logger.debug(`嵌入完成：count=${vectors.length}`);
     return vectors;

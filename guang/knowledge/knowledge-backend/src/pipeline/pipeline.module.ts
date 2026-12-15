@@ -8,6 +8,11 @@ import {
 import { ChunkingService } from './chunking.service';
 import { EmbeddingService } from './embedding.service';
 import { VectorIndexService } from './vector-index.service';
+import { SearchIndexService } from './search-index.service';
+import { GraphBuildService } from './graph-build.service';
+import { ExtractionService } from './extraction.service';
+
+
 
 @Global()
 @Module({
@@ -21,6 +26,9 @@ import { VectorIndexService } from './vector-index.service';
     PipelineOrchestrator,
     ChunkingService,
     VectorIndexService,
+    SearchIndexService,
+    GraphBuildService,
+    ExtractionService,
   ],
   exports: [PipelineOrchestrator, EmbeddingService, VectorIndexService],
 })

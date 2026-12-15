@@ -43,6 +43,7 @@
     "ioredis": "^6.0.0",
     "jszip": "^3.10.2",
     "mongoose": "^9.13.1",
+    "neo4j-driver": "^6.3.2",
     "nodemailer": "^10.6.0",
     "passport-jwt": "^4.0.1",
     "pg": "^8.23.1",

@@ -3,6 +3,7 @@ import { PipelineDocument } from './types/pipeline.types';
 import { EntityManager } from 'typeorm';
 import {
   DocumentEntity,
+  DocumentStatus
 } from '../document/entities/document.entity';
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { InjectModel } from '@nestjs/mongoose';
@@ -14,6 +15,8 @@ import { Model } from 'mongoose';
 import { ChunkingService } from './chunking.service';
 import { EmbeddingService } from './embedding.service';
 import { VectorIndexService } from './vector-index.service';
+import { SearchIndexService } from './search-index.service';
+import { GraphBuildService } from './graph-build.service';
 
 // 管道编排器
 @Injectable()
@@ -27,6 +30,8 @@ export class PipelineOrchestrator {
     private readonly chunkingService: ChunkingService,
     private readonly embeddingService: EmbeddingService,
     private readonly vectorIndexService: VectorIndexService,
+    private readonly searchIndexService: SearchIndexService,
+    private readonly graphBuildService: GraphBuildService,
   ) {}
   /**
    * 处理 RAG 重建 / 删除消息。
@@ -48,6 +53,7 @@ export class PipelineOrchestrator {
     }
 
     const docs = await this.loadDocumentsByIds(documentIds);
+    console.log(docs);
     this.logger.log(`RAG 开始索引：type=${type}, total=${docs.length}`);
 
     for (const doc of docs) {
@@ -60,6 +66,59 @@ export class PipelineOrchestrator {
     }
   }
 
+  /**
+   * 处理 Search 索引消息。
+   * INDEX：按 documentId 从 Postgres + Mongo 拉全文，写入 ES kh_document。
+   * DELETE：按 documentId 删除。
+   */
+  async handleSearchIndex(type: string, documentId: string) {
+    if (type === 'DELETE') {
+      
+    }
+
+    if (type === 'INDEX') {
+      const docs = await this.loadDocumentsByIds([documentId]);
+      const doc = docs[0];
+      if (!doc) {
+        this.logger.warn(`Search INDEX 文档不存在：documentId=${documentId}`);
+        return;
+      }
+
+      await this.searchIndexService.indexDocument(this.toSearchIndexDoc(doc));
+      return;
+    }
+    this.logger.warn(`忽略未支持的 Search 消息：type=${type}`);
+  }
+
+  /**
+   * 处理 KG 建图消息。
+   * BUILD_*：读正文 → 分块 → 抽实体关系 → 写 Neo4j
+   * DELETE_*：删文档节点及其 chunk / 孤儿实体
+   */
+  async handleKgBuild(type: string, documentIds?: string[]) {
+    if (type === 'DELETE_BY_DOC_IDS' && documentIds?.length) {
+      for (const id of documentIds) {
+        // await this.graphBuildService.deleteForDocument(id);
+      }
+      return;
+    }
+
+    const docs =
+      type === 'BUILD_BY_DOC_IDS' && documentIds?.length
+        ? await this.loadDocumentsByIds(documentIds)
+        : type === 'BUILD_ALL'
+          ? await this.loadAllPublishedDocuments()
+          : [];
+
+    if (!docs.length) {
+      this.logger.warn(`忽略未支持或空的 KG 消息：type=${type}`);
+      return;
+    }
+
+    this.logger.log(`KG 开始建图：type=${type}, total=${docs.length}`);
+    await this.graphBuildService.buildBatch(docs);
+  }
+
   /** 单篇：分块 → 批量嵌入 → 落库 */
   private async reindexOne(doc: PipelineDocument) {
     if (!doc.content?.trim()) {
@@ -69,7 +128,7 @@ export class PipelineOrchestrator {
 
     // 先清旧块，避免重复发布时脏数据残留
     // await this.vectorIndexService.deleteByDocId(doc.id);
-
+    // 分块服务
     const chunks = await this.chunkingService.chunk({
       content: doc.content,
       documentId: doc.id,
@@ -82,6 +141,8 @@ export class PipelineOrchestrator {
       publishTime: this.toIsoDate(doc.publishTime),
     });
 
+    console.log(chunks);
+
     if (!chunks.length) return;
 
     const embeddings = await this.embeddingService.embedBatch(
@@ -92,6 +153,8 @@ export class PipelineOrchestrator {
       chunks[i].embedding = embeddings[i];
     }
     // 可以。ES 从 7.x 起就支持 dense_vector 字段类型，专门存浮点向量。
+    // K-Nearest Neighbors 
+    //  IVF 把向量切成一堆"簇"，搜的时候只挑最像的几个簇进去找 图书分馆
     // 存进去后能跑 kNN 近似最近邻搜索，还能和 BM25 关键词检索混着做混合搜索
     // （这个项目就是 BM25 + kNN 再 RRF 融合）。
 
@@ -152,5 +215,43 @@ export class PipelineOrchestrator {
       createdAt: doc.createdAt,
       updatedAt: doc.updatedAt,
     };
+  }
+
+  /** Postgres 元数据 + Mongo 全文 → ES kh_document 文档 */
+  // 写入 ES 前的字段整理器：从完整文档里挑出检索要用的字段，统一日期格式、补齐空值，打包成一条干净的索引记录。
+  private toSearchIndexDoc(doc: PipelineDocument): Record<string, unknown> {
+    return {
+      id: doc.id,
+      title: doc.title,
+      summary: doc.summary ?? null,
+      content: doc.content ?? '',
+      categoryId: doc.categoryId ?? null,
+      tags: doc.tags ?? null,
+      status: doc.status,
+      isPublic: doc.isPublic,
+      viewCount: doc.viewCount,
+      likeCount: doc.likeCount,
+      commentCount: doc.commentCount,
+      authorId: doc.authorId ?? null,
+      teamId: doc.teamId ?? null,
+      publishTime: this.toIsoDate(doc.publishTime),
+      createdAt: this.toIsoDate(doc.createdAt),
+      updatedAt: this.toIsoDate(doc.updatedAt),
+    };
+  }
+
+  /** 加载全部已发布且未删除的文档（BUILD_ALL） */
+  private async loadAllPublishedDocuments(): Promise<PipelineDocument[]> {
+    const docs = await this.em.find(DocumentEntity, {
+      where: { deleted: false, status: DocumentStatus.Published },
+    });
+    const result: PipelineDocument[] = [];
+    for (const doc of docs) {
+      const contentDoc = await this.contentModel
+        .findOne({ _id: doc.contentId, deleted: false })
+        .lean();
+      result.push(this.toPipelineDoc(doc, contentDoc?.content ?? ''));
+    }
+    return result;
   }
 }
