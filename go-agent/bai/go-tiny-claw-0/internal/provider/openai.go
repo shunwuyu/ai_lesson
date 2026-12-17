@@ -28,8 +28,8 @@ func NewDeepseekOpenAIProvider(model string) *OpenAIProvider {
 		log.Println("警告：未找到 .env 文件，将使用系统环境变量")
 	}
 	apiKey := os.Getenv("DEEPSEEK_API_KEY")
-	// fmt.Println(apiKey, "----------------")
-	// apiKey = "sk-d4359c65cd384134a582936765230cd8"
+	fmt.Println(apiKey, "----------------")
+
 	if apiKey == "" {
 		// 严重错误，停止正常执行
 		panic("请设置 DEEPSEEK_API_KEY 环境变量")
