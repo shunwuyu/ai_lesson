@@ -35,12 +35,24 @@ func main() {
 	// 4. 将真实的 ReadFile 工具挂载到注册表中
 	readFileTool := tools.NewReadFileTool(workDir)
 	registry.Register(readFileTool)
+	registry.Register(tools.NewEditFileTool(workDir))
+	registry.Register(tools.NewWriteFileTool(workDir))
+	registry.Register(tools.NewBashTool(workDir))
+	registry.Register(tools.NewEditFileTool(workDir))
 
 	// 5. 实例化核心引擎，由于任务简单，我们关闭思考阶段 (EnableThinking = false) 以加快速度
 	eng := engine.NewAgentEngine(llmProvider, registry, workDir, false)
 
 	// 6. 下发一个必须通过真实工具才能完成的任务
-	prompt := "请调用工具读取一下当前工作区目录下 hello.txt 文件的内容，并用一句话向我总结它说了什么。"
+	// prompt := "请调用工具读取一下当前工作区目录下 hello.txt 文件的内容，并用一句话向我总结它说了什么。"
+	prompt := ` 
+	我当前目录下有一个 server.go 文件。 
+	请帮我把里面 "TODO: 增加鉴权逻辑" 下面的那个 if 语句，整个替换为： 
+	if user == nil { 
+		fmt.Println("Forbidden!") 
+		return 
+	} 
+	`
 
 	err := eng.Run(context.Background(), prompt)
 	if err != nil {

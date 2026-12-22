@@ -27,6 +27,7 @@ func NewDeepseekOpenAIProvider(model string) *OpenAIProvider {
 	if err := godotenv.Load(); err != nil {
 		log.Println("警告：未找到 .env 文件，将使用系统环境变量")
 	}
+	godotenv.Overload()
 	apiKey := os.Getenv("DEEPSEEK_API_KEY")
 	fmt.Println(apiKey, "----------------")
 	if apiKey == "" {
