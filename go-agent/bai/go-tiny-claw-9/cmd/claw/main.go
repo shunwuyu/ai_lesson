@@ -22,7 +22,12 @@ func main() {
 	if err := godotenv.Load(); err != nil {
 		fmt.Println("加载 .env 失败:", err)
 	}
-
+	// 只打印环境变量是否存在，避免把密钥明文打到日志（ZHIPU_API_KEY 在下方单独校验）
+	for _, key := range []string{"FEISHU_APP_ID", "FEISHU_APP_SECRET", "FEISHU_ENCRYPT_KEY", "FEISHU_VERIFY_TOKEN"} {
+		if os.Getenv(key) == "" {
+			log.Printf("⚠️  环境变量未设置: %s", key)
+		}
+	}
 	// 默认使用智谱 GLM-4
 	if os.Getenv("ZHIPU_API_KEY") == "" {
 		log.Fatal("请先导出 ZHIPU_API_KEY 环境变量")
