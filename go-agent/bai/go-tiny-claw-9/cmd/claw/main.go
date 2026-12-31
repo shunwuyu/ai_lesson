@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"github.com/joho/godotenv"
+	// 封装飞书事件回调，自动验签、解密、分发事件，适配标准 http
 	"github.com/larksuite/oapi-sdk-go/v3/core/httpserverext"
 )
 
@@ -46,11 +47,13 @@ func main() {
 
 	// // 2. 初始化飞书 Bot 调度器
 	bot := feishu.NewFeishuBot(eng)
-	// 理解飞书事件 GetEventDispatcher
 	// 用于处理飞书事件的函数
+	// 分发器
 	handler := httpserverext.NewEventHandlerFunc(bot.GetEventDispatcher())
 
 	// // 3. 注册路由并启动 HTTP 服务
+	// http.Request 是结构体，函数里要修改它，传指针避免拷贝、也能改原对象。
+	// http.ResponseWriter 是接口， 接口存的是底层值的引用，传值就够，不需要 `*`
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte("<h1>hello world</h1>"))
